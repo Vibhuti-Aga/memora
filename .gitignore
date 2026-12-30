@@ -38,3 +38,7 @@ uploads/
 
 # Local verification helpers
 /scripts/verify_*.py
+
+/scripts/check_health.py
+/scripts/check_ingested_document.py
+/scripts/create_claim_code.py

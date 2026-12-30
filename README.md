@@ -77,14 +77,10 @@ to see whether graph sync has completed or failed, and **Re-sync** to retry a do
 ## Accounts
 
 Apply `alembic upgrade head` before starting the API. Registration creates an
-empty workspace. To link the original local workspace to a single account, run
-`PYTHONPATH=src python scripts/create_claim_code.py` once on the host. Enter the
-contents of the private `.legacy-claim` file during registration. The code is
-removed after a successful claim. Never share the code or commit it.
+empty workspace for each user.
 
 The API issues a 12-hour bearer token from `POST /auth/register` and
-`POST /auth/login` with JSON username and password. Registration accepts an
-optional claim_code. Send the token in the Authorization header with the Bearer
+`POST /auth/login` with JSON username and password. Send the token in the Authorization header with the Bearer
 scheme. Use `POST /auth/logout` to revoke a session. The UI keeps tokens in
 Streamlit session state. Reloading the tab may require a new sign-in.
 

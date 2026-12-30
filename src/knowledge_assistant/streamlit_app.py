@@ -426,8 +426,6 @@ def sign_in():
             if creating:
                 st.caption("Use 3–40 letters, digits, dots, underscores or hyphens for your username and at least 8 characters for your password.")
                 confirm = st.text_input("Confirm password", type="password")
-                code = st.text_input("Existing workspace claim code (optional)", type="password",
-                                     help="Leave blank for a new, empty workspace.")
             submitted = st.form_submit_button(mode, type="primary")
         if submitted:
             body = {"username": username.strip(), "password": password}
@@ -435,8 +433,6 @@ def sign_in():
                 if password != confirm:
                     st.error("Passwords do not match.")
                     return
-                if code.strip():
-                    body["claim_code"] = code.strip()
             try:
                 result = api("POST", "/auth/register" if creating else "/auth/login", json=body)
             except RuntimeError as exc:

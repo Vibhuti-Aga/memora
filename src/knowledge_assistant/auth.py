@@ -1,7 +1,6 @@
 """Server-side account selection. Clients never supply a database namespace."""
 import hashlib
 import secrets
-from pathlib import Path
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -14,7 +13,6 @@ from knowledge_assistant.database import postgres_connection
 
 router = APIRouter(prefix="/auth")
 bearer = HTTPBearer(auto_error=False)
-CLAIM_FILE = Path(__file__).resolve().parents[2] / ".legacy-claim"
 
 
 class Credentials(BaseModel):
@@ -22,8 +20,8 @@ class Credentials(BaseModel):
     password: SecretStr = Field(max_length=256)
 
 
-class Registration(Credentials):
-    claim_code: SecretStr | None = None
+class Registration(Credentials, extra="forbid"):
+    pass
 
 
 def scoped_settings(base: Settings, account_id: UUID, legacy: bool) -> Settings:
@@ -88,25 +86,17 @@ def register(body: Registration, request: Request, response: Response):
     throttle(request, username)
     if len(body.password.get_secret_value()) < 8:
         raise HTTPException(422, "Use a password of at least 8 characters.")
-    legacy = bool(body.claim_code and body.claim_code.get_secret_value())
-    if legacy:
-        code = CLAIM_FILE.read_bytes().strip() if CLAIM_FILE.is_file() else b""
-        if not code or not secrets.compare_digest(code, body.claim_code.get_secret_value().strip().encode()):
-            raise HTTPException(403, "Invalid workspace claim code.")
     salt = secrets.token_bytes(16)
     digest = password_digest(body.password, salt)
     try:
         with postgres_connection(base) as conn:
             uid = conn.execute(f"""INSERT INTO "{base.postgres_schema}".accounts
-                (username,salt,password_digest,legacy) VALUES (%s,%s,%s,%s) RETURNING id""",
-                (username, salt, digest, legacy)).fetchone()[0]
-            if not legacy:
-                provision(conn, base, scoped_settings(base, uid, False))
+                (username,salt,password_digest) VALUES (%s,%s,%s) RETURNING id""",
+                (username, salt, digest)).fetchone()[0]
+            provision(conn, base, scoped_settings(base, uid, False))
             session = issue(conn, base.postgres_schema, uid, username, response)
     except UniqueViolation:
-        raise HTTPException(409, "Username or workspace already claimed.") from None
-    if legacy:
-        CLAIM_FILE.unlink(missing_ok=True)
+        raise HTTPException(409, "Username already taken.") from None
     return session
 
 

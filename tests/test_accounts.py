@@ -27,6 +27,8 @@ class AccountTests(unittest.TestCase):
                     self.assertEqual(client.get(path).status_code, 401)
                 short = {"username": "test_" + uuid4().hex, "password": password[:7]}
                 self.assertEqual(client.post("/auth/register", json=short).status_code, 422)
+                invalid = {"username": "test_" + uuid4().hex, "password": password, "claim_code": "unused"}
+                self.assertEqual(client.post("/auth/register", json=invalid).status_code, 422)
                 for _ in range(2):
                     name = "test_" + uuid4().hex
                     body = {"username": name, "password": password}
