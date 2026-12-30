@@ -35,3 +35,6 @@ uploads/
 *.pem
 *.key
 *.log
+
+# Local verification helpers
+/scripts/verify_*.py
