@@ -1,0 +1,7 @@
+markdown_headers:
+  - marker: "#"
+    metadata_key: heading_1
+  - marker: "##"
+    metadata_key: heading_2
+  - marker: "###"
+    metadata_key: heading_3

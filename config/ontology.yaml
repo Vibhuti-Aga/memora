@@ -1,0 +1,80 @@
+entity_types:
+- Entity
+- Person
+- Organization
+- Project
+- Concept
+- Place
+- Event
+entity_type_descriptions:
+  Entity: A graph entity whose more specific type is not known yet.
+  Person: An individual human.
+  Organization: A company, institution, group, or other organization.
+  Project: A defined body of work or initiative.
+  Concept: An abstract idea, subject, method, or technique.
+  Place: A geographic or physical location.
+  Event: A specific incident or occurrence, including an accident.
+relation_types:
+- WORKS_FOR
+- WORKS_ON
+- RELATED_TO
+- LOCATED_IN
+- PART_OF
+- MOVED_FROM
+- LIVES_NEAR
+- STUDIED_AT
+- STUDIED
+- MENTORS
+- STORES_DATA_IN
+- OWNS
+- LEADS
+- WRITTEN_IN
+- RUNS_BEHIND
+- MOVED_TO
+- DEPENDS_ON
+- USES
+- MIGHT_SWITCH_TO
+- HAS_BROTHER
+- HAS_PARENTS
+- EXPERIENCED
+- TOLD
+- REMINDED
+- LOVES
+- COLLEAGUE_OF
+- HAS_GIRLFRIEND
+- CAN_SEDUCE
+relation_descriptions:
+  WORKS_FOR: Person is employed by or formally affiliated with an organization.
+  WORKS_ON: Person or organization participates in an ongoing task or project.
+  RELATED_TO: Last-resort explicit association only when the source gives no specific
+    action or relationship.
+  LOCATED_IN: Person, organization, or project is situated in a place.
+  PART_OF: Entity is a component or member of another entity.
+  MOVED_FROM: Person relocated away from a previous place.
+  LIVES_NEAR: Person resides close to a place.
+  STUDIED_AT: Person attended and studied at an educational institution.
+  STUDIED: Person studied a concept or academic field.
+  MENTORS: Person serves as a mentor to another person.
+  STORES_DATA_IN: Project stores its raw event data in a database system.
+  OWNS: Person is responsible for owning and maintaining a technical component.
+  LEADS: Person leads a team or organization.
+  WRITTEN_IN: Project or service is implemented in a programming language.
+  RUNS_BEHIND: Project or service runs behind a web framework or API layer.
+  MOVED_TO: Person relocated to a new place.
+  DEPENDS_ON: Project relies on a database or external software component.
+  USES: Project uses a technology or tool for a capability such as caching.
+  MIGHT_SWITCH_TO: Project backend might be migrated to another programming language,
+    undecided and not yet planned.
+  HAS_BROTHER: Person has a brother as a family member.
+  HAS_PARENTS: Person has parents as family members.
+  EXPERIENCED: Person directly experienced an event or incident.
+  TOLD: Arjun communicated a statement to Rahul
+  REMINDED: Rahul reminded Arjun about healing
+  LOVES: Person expresses love for another person
+  COLLEAGUE_OF: Person is a colleague of another person.
+  HAS_GIRLFRIEND: person has a girlfriend as a romantic partner
+  CAN_SEDUCE: Is capable of seducing the target
+memory_categories:
+- preference
+- personal_fact
+- ongoing_project

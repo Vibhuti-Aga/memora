@@ -1,0 +1,1 @@
+Return available=true. Set model_name exactly to this configured Ollama model id: {model_name}

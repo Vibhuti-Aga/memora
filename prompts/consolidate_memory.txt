@@ -1,0 +1,10 @@
+Keep narrators separate. Name the supplied narrator in first-person facts. For unnamed narrators, skip personal claims with no named subject. Preserve dates and uncertainty. Do not turn plans or hearsay into established facts. Never merge facts about different speakers.
+Review these source chunks and active memory items. Propose only durable user facts or preferences.
+Return add, update, or retire operations. Every operation must cite one or more supplied chunk IDs.
+Never infer a fact not stated in a source chunk. Use categories from the supplied allowed categories.
+For an update or retire operation, target_memory_id must exactly match an active memory item.
+Do not repeat unchanged items. Return an empty operations list when no change is justified.
+
+Allowed categories: {categories}
+Active memory items: {memory_items}
+Source chunks: {chunks}

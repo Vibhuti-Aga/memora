@@ -27,3 +27,11 @@ uploads/
 .vscode/
 .idea/
 .DS_Store
+
+.legacy-claim
+.aws/
+.codex/
+.agents/
+*.pem
+*.key
+*.log
