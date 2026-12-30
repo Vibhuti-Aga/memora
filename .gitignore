@@ -42,3 +42,10 @@ uploads/
 /scripts/check_health.py
 /scripts/check_ingested_document.py
 /scripts/create_claim_code.py
+
+# Local diagnostics and database maintenance
+/scripts/probe_*.py
+/scripts/calibrate_similarity.py
+/scripts/reclassify_pending_relations.py
+/probe-requirements.txt
+/prompts/probe_model.txt
