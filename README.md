@@ -38,7 +38,7 @@ If Streamlit is already running, stop that process before starting the combined 
 
 In Documents, supply the same full narrator name for notes written by the same person.
 A single line beginning with “My name is …” can supply the name automatically.
-An unnamed note can inherit the sole known narrator in the workspace. For an existing unassigned document, enter its
+After account creation, choose a preferred name for new notes. Change it with **Edit name** in the sidebar. Document-specific names and self-introductions take precedence. Existing graph records stay unchanged. For an existing unassigned document, enter its
 narrator and choose **Re-sync**. Duplicate uploads leave the original unchanged.
 The API accepts an optional `narrator` field on file and text uploads, and an
 optional JSON body `{"narrator":"Anita Rao"}` on `POST /documents/{id}/retry-sync`.
@@ -47,7 +47,7 @@ Names identify people across notes, so use distinct names for people who share a
 LangGraph loads same-narrator background, extracts facts, checks for omissions
 with at most one supplemental pass, writes the graph, and consolidates document
 memories. The configured model receives this context.
-First-person chunks also receive an independent structured verification pass using
+Nonempty chunks also receive an independent structured verification pass using
 `VERIFIER_PROVIDER` and `VERIFIER_MODEL` (defaults: Groq and Qwen 3.8 27B). The
 verifier checks missing relations and entity aliases against the source and workspace
 context. If an extracted relation endpoint was omitted from the entity list, sync

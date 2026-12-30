@@ -24,11 +24,17 @@ class Registration(Credentials, extra="forbid"):
     pass
 
 
-def scoped_settings(base: Settings, account_id: UUID, legacy: bool) -> Settings:
+def scoped_settings(base: Settings, account_id: UUID, legacy: bool, username: str | None = None,
+                    display_name: str | None = None) -> Settings:
     if legacy:
-        return base.model_copy()
+        scoped = base.model_copy()
+        scoped._display_name = display_name
+        scoped._username = username
+        return scoped
     scoped = base.model_copy(update={"postgres_schema": "u_" + account_id.hex,
                                     "checkpoint_schema": "cp_" + account_id.hex})
+    scoped._username = username
+    scoped._display_name = display_name
     scoped._owner = account_id.hex
     return scoped
 
@@ -119,21 +125,39 @@ def account(request: Request, auth: HTTPAuthorizationCredentials | None = Depend
     if auth:
         digest = hashlib.sha256(auth.credentials.encode()).digest()
         with postgres_connection(base) as conn:
-            row = conn.execute(f"""SELECT a.id,a.legacy,a.username FROM "{base.postgres_schema}".sessions s
+            row = conn.execute(f"""SELECT a.id,a.legacy,a.username,a.display_name FROM "{base.postgres_schema}".sessions s
                 JOIN "{base.postgres_schema}".accounts a ON a.id=s.account_id
                 WHERE s.digest=%s AND s.expires_at>now()""", (digest,)).fetchone()
         if row:
-            return (*row, digest)
+            return (*row[:3], digest, row[3])
     raise HTTPException(401, "Sign in to continue.", headers={"WWW-Authenticate": "Bearer"})
 
 
 def get_settings(request: Request, user=Depends(account)) -> Settings:
-    return scoped_settings(request.app.state.settings, user[0], user[1])
+    return scoped_settings(request.app.state.settings, user[0], user[1], user[2], user[4])
 
 
 @router.get("/me")
 def me(user=Depends(account)):
-    return {"username": user[2]}
+    return {"username": user[2], "display_name": user[4]}
+
+
+class ProfileName(BaseModel):
+    display_name: str = Field(min_length=1, max_length=100)
+
+
+@router.patch("/me")
+def update_name(body: ProfileName, request: Request, user=Depends(account)):
+    from knowledge_assistant.identity import valid_name
+
+    name = " ".join(body.display_name.split())
+    if not valid_name(name):
+        raise HTTPException(422, "Use letters, spaces, apostrophes or hyphens for your name.")
+    base = request.app.state.settings
+    with postgres_connection(base) as conn:
+        conn.execute(f'UPDATE "{base.postgres_schema}".accounts SET display_name=%s WHERE id=%s',
+                     (name, user[0]))
+    return {"username": user[2], "display_name": name}
 
 
 @router.post("/logout", status_code=204)

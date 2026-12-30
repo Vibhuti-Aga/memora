@@ -24,6 +24,9 @@ from knowledge_assistant.extraction import (
     Ontology,
     RelationFact,
     classify_temporal_status,
+    requires_review,
+    shares_proposed_change,
+    EntityFact,
     workspace_ontology,
     normalize_entity_identity,
     register_entity_type,
@@ -54,6 +57,7 @@ class SyncState(TypedDict, total=False):
     stats: dict[str, int]
     graph_written: bool
     narrator: str | None
+    narrator_fallback: bool
     prompt_context: str
     ontology: Ontology
     existing_entities: list[dict[str, str]]
@@ -71,9 +75,11 @@ class EntityResolution(BaseModel):
     entity_type: str
     evidence_quote: str
     confidence: float = Field(ge=0, le=1)
+    refine_entity_id: str | None = None
 
 
 class ExtractionVerification(BaseModel):
+    missing_entities: list[EntityFact] = Field(default_factory=list)
     entity_resolutions: list[EntityResolution] = Field(default_factory=list)
     missing_relations: list[RelationFact] = Field(default_factory=list)
 
@@ -119,7 +125,7 @@ class DocumentGraphSyncService:
             document, chunks = self._load_document(normalized_id)
             existing = document["metadata"].get("narrator")
             narrator = narrator_for(chunks, narrator)
-            if existing and existing.casefold() != narrator.casefold():
+            if existing and not document["metadata"].get("narrator_fallback") and existing.casefold() != narrator.casefold():
                 raise ValueError("This document already has a different narrator.")
         self._set_pending(normalized_id, narrator)
         try:
@@ -141,9 +147,9 @@ class DocumentGraphSyncService:
                             metadata = metadata || %s
                         WHERE id = %s AND graph_sync_status <> 'deleting'
                         AND (%s::text IS NULL OR metadata->>'narrator' IS NULL
-                             OR lower(metadata->>'narrator')=lower(%s::text))
+                             OR metadata->>'narrator_fallback'='true' OR lower(metadata->>'narrator')=lower(%s::text))
                         RETURNING id""",
-                    (Jsonb({"narrator": narrator} if narrator else {}), document_id, narrator, narrator),
+                    (Jsonb({"narrator": narrator, "narrator_fallback": False} if narrator else {}), document_id, narrator, narrator),
                 ).fetchone()
                 if row is None:
                     exists = connection.execute(
@@ -212,7 +218,8 @@ class DocumentGraphSyncService:
             relation: ontology.relation_descriptions.get(relation, "")
             for relation in ontology.relation_types
         }
-        prompt = prompt_template.format(
+        rules = (PROJECT_ROOT / "prompts/graph_rules.txt").read_text(encoding="utf-8")
+        prompt = rules + "\n" + prompt_template.format(
             entity_type_descriptions=json.dumps(existing_entity_types, ensure_ascii=False),
             relation_types=json.dumps(existing_relations, ensure_ascii=False),
             existing_entities=json.dumps(existing_entities or [], ensure_ascii=False),
@@ -226,7 +233,11 @@ class DocumentGraphSyncService:
 
     def _prepare(self, state):
         document, chunks = self._load_document(state["document_id"])
-        narrator = narrator_for(chunks, state.get("narrator") or document["metadata"].get("narrator"))
+        metadata = document["metadata"]
+        saved = None if metadata.get("narrator_fallback") else metadata.get("narrator")
+        narrator = narrator_for(chunks, state.get("narrator") or saved)
+        if narrator is None and not metadata.get("narrator_fallback"):
+            narrator = self.settings.display_name
         if narrator is None:
             schema = self.settings.postgres_schema
             with postgres_connection(self.settings) as connection:
@@ -234,6 +245,7 @@ class DocumentGraphSyncService:
                     f'''SELECT d.metadata->>'narrator',c.text
                         FROM "{schema}".documents d JOIN "{schema}".chunks c ON c.document_id=d.id
                         WHERE d.id<>%s AND d.graph_sync_status='synced'
+                        AND d.metadata->>'narrator_fallback' IS DISTINCT FROM 'true'
                         ORDER BY d.created_at DESC LIMIT 100''',
                     (document["doc_id"],),
                 ).fetchall()
@@ -242,6 +254,9 @@ class DocumentGraphSyncService:
                 narrator = next(iter(saved_narrators))
             elif not saved_narrators:
                 narrator = narrator_for([{"text": text} for _, text in prior])
+        fallback = narrator is None and bool(self.settings.username)
+        if fallback:
+            narrator = self.settings.username
         memory_service = MemoryService(self.settings)
         hints = {"memory": []} if narrator else memory_service.workspace_context()
         if narrator:
@@ -249,7 +264,7 @@ class DocumentGraphSyncService:
             hints["relationships"] = self.graph.query(
                 "MATCH (p:Entity)-[r]->(t:Entity) WHERE coalesce(p.owner,'legacy')=$owner AND p.type='Person' "
                 "AND toLower(p.canonical_name)=toLower($name) "
-                "RETURN type(r) AS relation,t.canonical_name AS target,r.temporal_status AS status LIMIT 12",
+                "RETURN type(r) AS relation,t.entity_id AS target_id,t.canonical_name AS target,r.temporal_status AS status LIMIT 12",
                 {"name": narrator, "owner": self.settings.owner})
         memory_budget = self.settings.memory_brief_char_budget
         bounded_memory = []
@@ -264,7 +279,7 @@ class DocumentGraphSyncService:
         hints.pop("narrator_memory", None)
         existing_entities = self.graph.query(
             "MATCH (e:Entity) WHERE coalesce(e.owner,'legacy')=$owner "
-            "RETURN DISTINCT e.canonical_name AS canonical_name,e.type AS type "
+            "RETURN DISTINCT e.entity_id AS entity_id,e.canonical_name AS canonical_name,e.type AS type, e.previous_name IS NOT NULL AS refined "
             "ORDER BY canonical_name LIMIT 150",
             {"owner": self.settings.owner},
         )
@@ -274,21 +289,34 @@ class DocumentGraphSyncService:
             if len(json.dumps([*bounded_entities, entity], ensure_ascii=False)) > entity_budget:
                 break
             bounded_entities.append(entity)
-        header = json.dumps({"narrator": narrator, "background_only": hints}, ensure_ascii=False)
-        return {"document": document, "chunks": chunks, "narrator": narrator,
+        # Supply bounded graph evidence for third-person subjects as well as the narrator.
+        text = " ".join(c["text"] for c in chunks).casefold()
+        subjects = [e["canonical_name"] for e in bounded_entities
+                    if e["canonical_name"].casefold() in text][:20]
+        if subjects:
+            hints["prior_facts"] = self.graph.query(
+                "MATCH (p:Entity)-[r]->(t:Entity) WHERE coalesce(p.owner,'legacy')=$owner "
+                "AND coalesce(t.owner,'legacy')=$owner AND p.canonical_name IN $subjects "
+                "RETURN p.canonical_name AS subject,type(r) AS predicate,t.canonical_name AS object, "
+                "r.temporal_status AS status, toString(r.valid_from) AS since,toString(r.valid_to) AS until LIMIT 16",
+                {"subjects": subjects, "owner": self.settings.owner})
+        header = json.dumps({"narrator": narrator, "reference_date": metadata.get("document_date"),
+                             "timezone": metadata.get("timezone"), "background_only": hints}, ensure_ascii=False)
+        return {"document": document, "chunks": chunks, "narrator": narrator, "narrator_fallback": fallback,
                 "prompt_context": header, "ontology": workspace_ontology(self.settings),
                 "existing_entities": bounded_entities}
 
     def _verify_extraction(self, state: SyncState) -> dict[str, Any]:
         extraction = resolve_facts(state["extraction"], state["chunks"], state["narrator"])
-        if not any(FIRST_PERSON.search(chunk["text"]) for chunk in state["chunks"]):
-            return {"extraction": extraction}
         prompt_template = (PROJECT_ROOT / "prompts" / "verify_graph_extraction.txt").read_text(encoding="utf-8")
+        prompt_template = (PROJECT_ROOT / "prompts/graph_rules.txt").read_text(encoding="utf-8") + "\n" + prompt_template
         candidates = state.get("existing_entities", [])
+        by_id = {e["entity_id"]: e for e in candidates if e.get("entity_id")}
         aliases: dict[tuple[str, str], str] = {}
         alias_types: dict[tuple[str, str], str] = {}
         alias_evidence: list[dict[str, str]] = []
         missing_relations: list[RelationFact] = []
+        missing_entities = []
         seen_relations = {
             (r.source.casefold(), r.relation_type.casefold(), r.target.casefold(), r.quote)
             for r in extraction.relations
@@ -296,7 +324,7 @@ class DocumentGraphSyncService:
         try:
             for chunk in state["chunks"]:
                 chunk_id, text = chunk["chunk_id"], chunk["text"]
-                if not FIRST_PERSON.search(text):
+                if not text.strip():
                     continue
                 chunk_facts = ExtractionResult(
                     entities=[e for e in extraction.entities if e.evidence_chunk_id == chunk_id],
@@ -317,6 +345,12 @@ class DocumentGraphSyncService:
                     fail_fast_on_quota=True,
                 )
                 known = {(e.canonical_name.casefold(), e.type.casefold()) for e in chunk_facts.entities}
+                for entity in review.missing_entities:
+                    key = entity.canonical_name.casefold()
+                    if (entity.evidence_chunk_id == chunk_id and key.strip() and key in text.casefold()
+                            and not any(n == key for n, _ in known)):
+                        missing_entities.append(entity)
+                        known.add((key, entity.type.casefold()))
                 known.update((e["canonical_name"].casefold(), e["type"].casefold()) for e in candidates)
                 if state.get("narrator"):
                     known.add((state["narrator"].casefold(), "person"))
@@ -327,8 +361,25 @@ class DocumentGraphSyncService:
                     pair = (canonical.casefold(), resolution.entity_type.casefold())
                     if (resolution.confidence < 0.8 or not mention or not canonical
                             or quote not in text or mention.casefold() not in quote.casefold()
-                            or pair not in known):
+                            or (not resolution.refine_entity_id and pair not in known)):
                         continue
+                    if resolution.refine_entity_id:
+                        candidate = by_id.get(resolution.refine_entity_id)
+                        if (not candidate or resolution.confidence < 0.9
+                                or candidate["type"].casefold() != pair[1]
+                                or pair[0] not in quote.casefold()
+                                or any(e["canonical_name"].casefold() == pair[0] and e != candidate
+                                       for e in candidates)):
+                            continue
+                        prior = candidate["canonical_name"]
+                        aliases[(chunk_id, prior.casefold())] = canonical
+                        alias_evidence.append({"chunk_id": chunk_id, "mention": prior, "canonical_name": canonical,
+                                               "entity_id": candidate["entity_id"], "type": candidate["type"],
+                                               "quote": quote})
+                        if not any(e.canonical_name.casefold() == pair[0] for e in chunk_facts.entities):
+                            missing_entities.append(EntityFact(canonical_name=canonical, type=candidate["type"],
+                                                               evidence_chunk_id=chunk_id))
+                        known.add(pair)
                     aliases[(chunk_id, mention.casefold())] = canonical
                     alias_types[(chunk_id, canonical.casefold())] = resolution.entity_type
                     alias_evidence.append({"chunk_id": chunk_id, "mention": mention,
@@ -338,15 +389,18 @@ class DocumentGraphSyncService:
                            relation.target.casefold(), relation.quote)
                     if relation.evidence_chunk_id != chunk_id or relation.quote not in text or key in seen_relations:
                         continue
-                    source_ok = any(name == relation.source.casefold() for name, _ in known)
-                    target_ok = any(name == relation.target.casefold() for name, _ in known)
-                    if source_ok and target_ok:
+                    unknown = [endpoint for endpoint in (relation.source, relation.target)
+                               if not any(name == endpoint.casefold() for name, _ in known)]
+                    if all(endpoint.strip() and endpoint.casefold() in relation.quote.casefold()
+                           for endpoint in unknown):
                         missing_relations.append(relation)
                         seen_relations.add(key)
         except Exception as exc:
             logging.warning("Independent graph verification failed for %s (%s)", state["document_id"], type(exc).__name__)
             return {"extraction": extraction, "verification_failed": 1}
 
+        if missing_entities:
+            extraction = extraction.model_copy(update={"entities": extraction.entities + missing_entities})
         if aliases:
             updated_entities = []
             for entity in extraction.entities:
@@ -358,7 +412,6 @@ class DocumentGraphSyncService:
                 relation.target = aliases.get((relation.evidence_chunk_id, relation.target.casefold()), relation.target)
             extraction = extraction.model_copy(update={"entities": updated_entities})
         if missing_relations:
-            from knowledge_assistant.extraction import EntityFact
             entities = list(extraction.entities)
             for relation in missing_relations:
                 if state.get("narrator") and state["narrator"].casefold() in {
@@ -445,7 +498,7 @@ class DocumentGraphSyncService:
         schema = self.settings.postgres_schema
         with postgres_connection(self.settings) as conn:
             conn.execute(f"""UPDATE "{schema}".documents SET metadata=metadata || %s
-                             WHERE id=%s""", (Jsonb({"narrator": state["narrator"]}), state["document_id"]))
+                             WHERE id=%s""", (Jsonb({"narrator": state["narrator"], "narrator_fallback": state["narrator_fallback"]}), state["document_id"]))
         self._set_status(state["document_id"], "synced", None, stats)
         try:
             counts = MemoryService(self.settings).consolidate(UUID(state["document_id"]), automatic=True)
@@ -484,8 +537,19 @@ class DocumentGraphSyncService:
             "entity_resolutions_applied": state.get("entity_resolutions_applied", 0),
         }
         extraction = resolve_facts(state["extraction"], state["chunks"], state["narrator"])
+        refinements = [a for a in state.get("entity_aliases", []) if a.get("entity_id")]
+        bindings = {}
+        for item in refinements:
+            eid, name = item["entity_id"], item["canonical_name"]
+            if any(other["entity_id"] == eid and other["canonical_name"].casefold() != name.casefold()
+                   for other in refinements):
+                continue
+            for label in (item["mention"], name):
+                bindings[item["chunk_id"], label.casefold()] = (eid, name, item["type"])
+        # A previously refined node keeps its original ID when its display name changes.
+        renamed = {(e["canonical_name"].casefold(), e["type"].casefold()): e["entity_id"]
+                   for e in state.get("existing_entities", []) if e.get("entity_id") and e.get("refined")}
         if narrator:
-            from knowledge_assistant.extraction import EntityFact
             entities = list(extraction.entities)
             for chunk in chunks:
                 if (FIRST_PERSON.search(chunk["text"])
@@ -525,6 +589,10 @@ class DocumentGraphSyncService:
             normalized_name, normalized_type = normalize_entity_identity(canonical_name, canonical_type)
             namespace = "" if self.settings.owner == "legacy" else self.settings.owner + "\0"
             entity_id = hashlib.sha256(f"{namespace}{normalized_type}\0{normalized_name}".encode("utf-8")).hexdigest()
+            entity_id = renamed.get((normalized_name, normalized_type), entity_id)
+            binding = bindings.get((chunk["chunk_id"], normalized_name))
+            if binding and binding[2].casefold() == normalized_type:
+                entity_id, canonical_name, canonical_type = binding
             entity_nodes[entity_id] = {
                 "entity_id": entity_id,
                 "canonical_name": canonical_name,
@@ -533,9 +601,14 @@ class DocumentGraphSyncService:
             current_chunk_names.setdefault(chunk["chunk_id"], {}).setdefault(canonical_name.casefold(), set()).add(entity_id)
             mentions.add((chunk["chunk_id"], entity_id))
         seen = set()
-        for relation in extraction.relations:
+        changes = [r for r in extraction.relations
+                   if r.operation in {"UPDATE", "CORRECT", "INVALIDATE", "CONFLICT"}
+                   and r.quote.strip() and r.quote in chunks_by_id.get(r.evidence_chunk_id, {}).get("text", "")]
+        for relation in sorted(extraction.relations, key=lambda r: r not in changes):
             chunk = chunks_by_id.get(relation.evidence_chunk_id)
-            if chunk is None:
+            if chunk is None or relation.quote not in chunk["text"]:
+                continue
+            if relation.operation == "NO_OP" or not relation.quote.strip():
                 continue
             names_in_chunk = current_chunk_names.get(chunk["chunk_id"], {})
             source_name = " ".join(relation.source.split())
@@ -554,6 +627,12 @@ class DocumentGraphSyncService:
                 relation_type, added = workspace_relation(self.settings, proposed_type, relation.relation_description)
                 stats["relation_types_added"] += int(added)
             def choose_extracted_endpoint(name: str) -> str | None:
+                binding = bindings.get((chunk["chunk_id"], name.casefold()))
+                if binding:
+                    eid, resolved, resolved_type = binding
+                    entity_nodes[eid] = {"entity_id": eid, "canonical_name": resolved, "type": resolved_type}
+                    mentions.add((chunk["chunk_id"], eid))
+                    return eid
                 candidates = names_in_chunk.get(name.casefold(), set())
                 if not candidates:
                     return None
@@ -592,12 +671,17 @@ class DocumentGraphSyncService:
 
             source_id = ensure_endpoint(source_name, source_id)
             target_id = ensure_endpoint(target_name, target_id)
+            if source_id == target_id and source_name.casefold() != target_name.casefold():
+                continue
             assertion = {
                     "source_entity_id": source_id,
                     "target_entity_id": target_id,
                     "relation_type": relation_type,
                     "evidence_chunk_id": chunk["chunk_id"],
                     "quote": relation.quote,
+                    "operation": relation.operation,
+                    "confidence": relation.confidence,
+                    "assertion_type": relation.assertion_type,
                     "temporal_status": classify_temporal_status(relation.quote, relation.temporal_status, relation.target),
                     "valid_from": relation.valid_from.isoformat() if relation.valid_from else None,
                     "valid_to": relation.valid_to.isoformat() if relation.valid_to else None,
@@ -607,7 +691,8 @@ class DocumentGraphSyncService:
             if key in seen:
                 continue
             seen.add(key)
-            needs_review = assertion["temporal_status"] == "uncertain"
+            needs_review = (requires_review(relation) or assertion["temporal_status"] == "uncertain"
+                            or shares_proposed_change(relation, changes))
             assertions.append({**assertion, "review_status": "pending" if needs_review else "accepted"})
             if needs_review:
                 review_relations.append(assertion)
@@ -662,11 +747,28 @@ class DocumentGraphSyncService:
             {"owner": self.settings.owner, "doc_id": document["doc_id"], "title": document["title"], "doc_type": document["doc_type"],
              "document_date": document.get("metadata", {}).get("document_date"), "chunks": graph_chunks},
         )
+        for item in state.get("entity_aliases", []):
+            if not item.get("entity_id") or not any(
+                    e["entity_id"] == item["entity_id"] and e["canonical_name"] == item["canonical_name"]
+                    for e in state["entities"]):
+                continue
+            updated = self.graph.query(
+                "MATCH (e:Entity {entity_id:$id}) WHERE coalesce(e.owner,'legacy')=$owner "
+                "AND e.canonical_name IN [$old,$name] AND e.type=$type "
+                "AND NOT EXISTS { MATCH (other:Entity) WHERE coalesce(other.owner,'legacy')=$owner "
+                "AND other<>e AND toLower(other.canonical_name)=toLower($name) } "
+                "SET e.previous_name=$old,e.canonical_name=$name,e.name_evidence_chunk_id=$cid,"
+                "e.name_evidence_quote=$quote RETURN e.entity_id AS id",
+                {"id": item["entity_id"], "owner": self.settings.owner, "old": item["mention"],
+                 "name": item["canonical_name"], "type": item["type"], "cid": item["chunk_id"],
+                 "quote": item["quote"]})
+            if not updated:
+                raise ValueError("The proposed entity name is ambiguous or changed during sync.")
         if state["entities"]:
             self.graph.query(
                 "UNWIND $entities AS item "
                 "MERGE (e:Entity {entity_id: item.entity_id}) "
-                "SET e.owner=$owner, e.canonical_name = item.canonical_name, e.type = item.type",
+                "SET e.owner=$owner, e.canonical_name = CASE WHEN e.previous_name IS NULL THEN item.canonical_name ELSE e.canonical_name END, e.type = item.type",
                 {"owner": self.settings.owner, "entities": state["entities"]},
             )
         if state["mentions"]:
@@ -677,8 +779,6 @@ class DocumentGraphSyncService:
                 "MERGE (c)-[:MENTIONS]->(e)",
                 {"mentions": state["mentions"]},
             )
-        if state["relations"]:
-            self._flag_conflicting_current_relations(state["relations"])
         schema = self.settings.postgres_schema
         with postgres_connection(self.settings) as connection:
             with connection.transaction():
@@ -713,6 +813,12 @@ class DocumentGraphSyncService:
                          assertion["target_entity_id"], assertion["relation_type"], assertion["quote"],
                          assertion["temporal_status"], assertion["valid_from"], assertion["valid_to"], assertion["review_status"]),
                     ).fetchone()
+                    if row is not None and assertion["review_status"] == "pending":
+                        connection.execute(
+                            f"""UPDATE "{schema}".chunks SET metadata = metadata || jsonb_build_object(
+                                'proposed_facts', COALESCE(metadata->'proposed_facts', '{{}}'::jsonb) || %s::jsonb)
+                                WHERE id=%s""",
+                            (Jsonb({str(row[0]): assertion}), assertion["evidence_chunk_id"]))
                     if row is not None and assertion["review_status"] == "accepted":
                         connection.execute(
                             f'''UPDATE "{schema}".chunks
@@ -729,79 +835,11 @@ class DocumentGraphSyncService:
                 "MERGE (source)-[relation:$(item.relation_type) "
                 "{evidence_chunk_id: item.evidence_chunk_id, quote: item.quote}]->(target) "
                 "SET relation.temporal_status=item.temporal_status, relation.valid_from=item.valid_from, "
-                "relation.valid_to=item.valid_to",
+                "relation.valid_to=item.valid_to, relation.operation=item.operation, "
+                "relation.confidence=item.confidence, relation.assertion_type=item.assertion_type",
                 {"relations": state["relations"]},
             )
         return {"graph_written": True}
-
-    def _flag_conflicting_current_relations(self, new_relations: list[dict[str, Any]]) -> None:
-        temporal_types = {"WORKS_FOR", "WORKS_ON"}
-        schema = self.settings.postgres_schema
-        for incoming in new_relations:
-            if incoming.get("temporal_status") != "current" or incoming["relation_type"] not in temporal_types:
-                continue
-            records = self.graph.query(
-                "MATCH (source:Entity {entity_id:$source_id})-[relation]->(target:Entity) "
-                "WHERE type(relation)=$relation_type AND target.entity_id<>$target_id "
-                "AND relation.temporal_status='current' AND relation.valid_to IS NULL "
-                "RETURN target.entity_id AS target_id,properties(relation) AS properties",
-                {"source_id": incoming["source_entity_id"], "target_id": incoming["target_entity_id"],
-                 "relation_type": incoming["relation_type"]},
-            )
-            for record in records:
-                props = record["properties"]
-                old_chunk_id = props.get("evidence_chunk_id")
-                old_quote = props.get("quote")
-                if not old_chunk_id or not old_quote:
-                    continue
-                with postgres_connection(self.settings) as connection:
-                    with connection.transaction():
-                        doc = connection.execute(
-                            f'SELECT document_id FROM "{schema}".chunks WHERE id=%s', (old_chunk_id,)
-                        ).fetchone()
-                        if doc is None:
-                            continue
-                        connection.execute(
-                            f'''INSERT INTO "{schema}".relation_assertions
-                                (document_id,evidence_chunk_id,source_entity_id,target_entity_id,relation_type,quote,
-                                 temporal_status,valid_from,valid_to,review_status)
-                                VALUES (%s,%s,%s,%s,%s,%s,'uncertain',%s,NULL,'pending')
-                                ON CONFLICT (document_id,evidence_chunk_id,source_entity_id,target_entity_id,relation_type,quote)
-                                DO UPDATE SET temporal_status='uncertain',valid_to=NULL,review_status='pending',updated_at=now()
-                                RETURNING id''',
-                            (str(doc[0]), old_chunk_id, incoming["source_entity_id"], record["target_id"],
-                            incoming["relation_type"], old_quote, props.get("valid_from")),
-                        )
-                        assertion_id = connection.execute(
-                            f'''SELECT id FROM "{schema}".relation_assertions
-                                WHERE evidence_chunk_id=%s AND source_entity_id=%s AND target_entity_id=%s
-                                  AND relation_type=%s AND quote=%s''',
-                            (old_chunk_id, incoming["source_entity_id"], record["target_id"], incoming["relation_type"], old_quote),
-                        ).fetchone()[0]
-                        meta_row = connection.execute(
-                            f'SELECT metadata FROM "{schema}".chunks WHERE id=%s', (old_chunk_id,)
-                        ).fetchone()
-                        metadata = dict(meta_row[0] or {})
-                        facts = list(metadata.get("temporal_facts", []))
-                        found = False
-                        for fact in facts:
-                            if fact.get("evidence_chunk_id") == str(old_chunk_id) and fact.get("quote") == old_quote:
-                                fact.update({"assertion_id": str(assertion_id), "temporal_status": "uncertain", "valid_to": None})
-                                found = True
-                        if not found:
-                            facts.append({"assertion_id": str(assertion_id), "relation_type": incoming["relation_type"],
-                                          "temporal_status": "uncertain", "quote": old_quote})
-                        metadata["temporal_facts"] = facts
-                        connection.execute(
-                            f'UPDATE "{schema}".chunks SET metadata=%s WHERE id=%s', (Jsonb(metadata), old_chunk_id)
-                        )
-                self.graph.query(
-                    "MATCH (source:Entity {entity_id:$source_id})-[relation]->(target:Entity {entity_id:$target_id}) "
-                    "WHERE type(relation)=$relation_type AND relation.evidence_chunk_id=$chunk_id "
-                    "AND relation.quote=$quote DELETE relation",
-                    {"source_id": incoming["source_entity_id"], "target_id": record["target_id"],
-                     "relation_type": incoming["relation_type"], "chunk_id": old_chunk_id, "quote": old_quote},
-                )
 
     def delete_graph_document(self, document_id: UUID | str) -> None:
         self.graph.query(

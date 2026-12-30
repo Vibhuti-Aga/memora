@@ -36,6 +36,10 @@ class RelationFact(BaseModel):
     quote: str = Field(min_length=1, max_length=5000)
     evidence_chunk_id: str = Field(min_length=1, max_length=100)
     temporal_status: Literal["current", "historical", "future", "uncertain", "not_applicable"]
+    confidence: float | None = Field(default=None, ge=0, le=1)
+    assertion_type: Literal["fact", "reported", "opinion", "intention", "negation", "conditional",
+                            "hypothetical", "inference", "cancelled"] = "fact"
+    operation: Literal["ADD", "CONFIRM", "UPDATE", "CORRECT", "INVALIDATE", "CONFLICT", "NO_OP"] = "ADD"
     valid_from: date | None = None
     valid_to: date | None = None
 
@@ -192,3 +196,27 @@ def workspace_relation(settings, name, description):
         added = conn.execute(f'INSERT INTO "{settings.postgres_schema}".relation_catalog (name,description) '
                              'VALUES (%s,%s) ON CONFLICT DO NOTHING', (normalized, description.strip())).rowcount
     return normalized, bool(added)
+
+
+def requires_review(fact: RelationFact) -> bool:
+    """Keep proposed changes and qualified claims out of the live graph pending review."""
+    return (fact.operation in {"UPDATE", "CORRECT", "INVALIDATE", "CONFLICT"}
+            or fact.assertion_type not in {"fact", "intention"}
+            or (fact.assertion_type == "intention" and fact.temporal_status != "future")
+            or fact.temporal_status == "uncertain"
+            or bool(re.search(r"\b(?:not|never|no longer|isn['’]t|wasn['’]t|cancelled|canceled)\b",
+                              fact.quote, re.I)))
+
+
+def shares_proposed_change(fact: RelationFact, changes: list[RelationFact]) -> bool:
+    """Hold alternative triples for the same transition while it is under review."""
+    for change in changes:
+        if change.evidence_chunk_id != fact.evidence_chunk_id:
+            continue
+        if fact.quote not in change.quote and change.quote not in fact.quote:
+            continue
+        if (fact.target.casefold() == change.target.casefold()
+                or fact.source.casefold() == change.source.casefold()
+                or fact.target.casefold() in change.quote.casefold()):
+            return True
+    return False

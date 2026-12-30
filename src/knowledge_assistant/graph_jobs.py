@@ -47,10 +47,10 @@ def _workspace_settings(base: Settings) -> list[Settings]:
     workspaces = {base.postgres_schema: base}
     with postgres_connection(base) as connection:
         accounts = connection.execute(
-            f'SELECT id,legacy FROM "{base.postgres_schema}".accounts ORDER BY created_at'
+            f'SELECT id,legacy,username,display_name FROM "{base.postgres_schema}".accounts ORDER BY created_at'
         ).fetchall()
-    for account_id, legacy in accounts:
-        scoped = scoped_settings(base, account_id, legacy)
+    for account_id, legacy, username, display_name in accounts:
+        scoped = scoped_settings(base, account_id, legacy, username, display_name)
         workspaces[scoped.postgres_schema] = scoped
     return list(workspaces.values())
 

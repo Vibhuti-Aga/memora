@@ -52,6 +52,17 @@ class GraphSyncIntegrationTests(unittest.TestCase):
                 {"source_id": source_id, "target_id": target_id, "chunk_id": chunk_id},
             )
             self.assertEqual(result[0]["relation_type"], relation_type)
+            name = "Named project " + test_suffix
+            state["entities"][1]["canonical_name"] = name
+            state["entity_aliases"] = [{"entity_id": target_id, "mention": "Fixture Target",
+                "canonical_name": name, "type": "Concept", "chunk_id": chunk_id, "quote": name}]
+            state["relations"] = []
+            service._write_graph_node(state)
+            result = service.graph.query(
+                "MATCH (:Entity {entity_id:$src})-[:RUNTIME_TEST_RELATION]->(e:Entity {entity_id:$dst}) "
+                "RETURN e.canonical_name AS name, e.previous_name AS previous",
+                {"src": source_id, "dst": target_id})
+            self.assertEqual(result, [{"name": name, "previous": "Fixture Target"}])
         finally:
             service.delete_graph_document(document_id)
 
@@ -74,6 +85,7 @@ class GraphSyncIntegrationTests(unittest.TestCase):
         mock = patch("knowledge_assistant.graph_sync.MemoryService.consolidate", return_value={"added": 0})
         consolidate = mock.start()
         self.addCleanup(mock.stop)
+        service.verifier = unittest.mock.Mock(invoke=lambda prompt: {})
         service._extract = lambda text, ontology, existing: ExtractionResult(entities=[], relations=[])
         try:
             with self.assertRaisesRegex(ValueError, "no chunks"):

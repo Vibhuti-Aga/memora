@@ -14,13 +14,15 @@ def pending_relation_reviews(settings: Settings) -> list[dict]:
     with postgres_connection(settings) as connection:
         rows = connection.execute(
             f'''SELECT id,document_id,evidence_chunk_id,source_entity_id,target_entity_id,relation_type,
-                       quote,temporal_status,valid_from,valid_to,created_at
-                FROM "{schema}".relation_assertions WHERE review_status='pending' ORDER BY created_at'''
+                       quote,temporal_status,valid_from,valid_to,created_at,
+                       (SELECT c.metadata->'proposed_facts'->(a.id::text)
+                        FROM "{schema}".chunks c WHERE c.id=a.evidence_chunk_id)
+                FROM "{schema}".relation_assertions a WHERE review_status='pending' ORDER BY created_at'''
         ).fetchall()
     temporal = [{"kind": "temporal", "id": str(r[0]), "document_id": str(r[1]), "chunk_id": str(r[2]),
                 "source_entity_id": r[3], "target_entity_id": r[4], "relation_type": r[5],
                 "quote": r[6], "temporal_status": r[7], "valid_from": r[8],
-                "valid_to": r[9], "created_at": r[10]} for r in rows]
+                "valid_to": r[9], "created_at": r[10], "proposal": r[11]} for r in rows]
     return temporal
 
 

@@ -49,6 +49,8 @@ class AccountTests(unittest.TestCase):
                 self.assertEqual(client.post("/auth/login", json={**body, "password": "wrong"}).status_code, 401)
                 self.assertEqual(client.post("/auth/login", json=body).status_code, 200)
                 self.assertEqual(client.post("/auth/register", json=body).status_code, 409)
+                from knowledge_assistant.graph_jobs import _workspace_settings
+                workers = {w.owner: w for w in _workspace_settings(base)}
                 text = "I work for ExampleOrg."
                 for settings in (first, second):
                     doc, duplicate = persist_document(settings, title="Personal note", doc_type="test",
@@ -56,7 +58,10 @@ class AccountTests(unittest.TestCase):
                         content_hash=hashlib.sha256(text.encode()).hexdigest(),
                         chunks=[PreparedChunk(0, text, None, None, 4, [0.1]*settings.embedding_dimension)])
                     self.assertFalse(duplicate)
-                    service = DocumentGraphSyncService(settings)
+                    worker = workers[settings.owner]
+                    headers = a if settings is first else b
+                    self.assertEqual(worker.username, client.get("/auth/me", headers=headers).json()["username"])
+                    service = DocumentGraphSyncService(worker)
                     service.verifier = unittest.mock.Mock(invoke=lambda prompt: {})
                     documents.append((service, doc))
                     cid = service._load_document(doc)[1][0]["chunk_id"]
@@ -65,7 +70,13 @@ class AccountTests(unittest.TestCase):
                         relations=[RelationFact(source="@narrator", target="ExampleOrg", relation_type="WORKS_FOR",
                             relation_description="employer", quote=text, evidence_chunk_id=cid, temporal_status="current")])
                     with patch("knowledge_assistant.graph_sync.MemoryService.consolidate", return_value={}):
-                        service.sync_document(doc, "Sample Person")
+                        service.sync_document(doc)
+                        metadata = service._load_document(doc)[0]["metadata"]
+                        self.assertEqual(metadata["narrator"], worker.username)
+                        self.assertTrue(metadata["narrator_fallback"])
+                        self.assertEqual(service._prepare({"document_id": doc})["narrator"], worker.username)
+                        self.assertEqual(service._prepare({"document_id": doc, "narrator": "Sample Person"})["narrator"],
+                                         "Sample Person")
                     if settings is first:
                         with postgres_connection(settings) as conn:
                             mid = conn.execute(f"""INSERT INTO "{settings.postgres_schema}".memory_items
@@ -80,6 +91,16 @@ class AccountTests(unittest.TestCase):
                     retrieval = RetrievalService.__new__(RetrievalService)
                     retrieval.settings = settings
                     self.assertEqual(retrieval._graph_chunk_ids("ExampleOrg"), [cid])
+                self.assertEqual(client.patch("/auth/me", headers=a, json={"display_name": " "}).status_code, 422)
+                self.assertEqual(client.patch("/auth/me", headers=a, json={"display_name": " Angelina "}).status_code, 200)
+                self.assertEqual(client.get("/auth/me", headers=a).json()["display_name"], "Angelina")
+                self.assertIsNone(client.get("/auth/me", headers=b).json()["display_name"])
+                worker = next(w for w in _workspace_settings(base) if w.owner == first.owner)
+                self.assertEqual(worker.display_name, "Angelina")
+                service = DocumentGraphSyncService(worker)
+                with patch.object(service, "_load_document", return_value=(
+                        {"metadata": {}}, [{"chunk_id": "new", "text": "I love dancing."}])):
+                    self.assertEqual(service._prepare({"document_id": "new"})["narrator"], "Angelina")
                 graphs = [client.get("/graph", headers=h).json() for h in (a, b)]
                 for graph in graphs:
                     self.assertEqual(len(graph["nodes"]), 2)

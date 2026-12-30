@@ -1,6 +1,7 @@
 entity_types:
 - Entity
 - Person
+- Occupation
 - Organization
 - Project
 - Concept
@@ -9,6 +10,7 @@ entity_types:
 entity_type_descriptions:
   Entity: A graph entity whose more specific type is not known yet.
   Person: An individual human.
+  Occupation: A profession or job title held by a person.
   Organization: A company, institution, group, or other organization.
   Project: A defined body of work or initiative.
   Concept: An abstract idea, subject, method, or technique.
@@ -35,6 +37,7 @@ relation_types:
 - USES
 - MIGHT_SWITCH_TO
 - HAS_BROTHER
+- HAS_OCCUPATION
 - HAS_PARENTS
 - EXPERIENCED
 - TOLD
@@ -66,6 +69,7 @@ relation_descriptions:
   MIGHT_SWITCH_TO: Project backend might be migrated to another programming language,
     undecided and not yet planned.
   HAS_BROTHER: Person has a brother as a family member.
+  HAS_OCCUPATION: A person holds a stated profession or job title.
   HAS_PARENTS: Person has parents as family members.
   EXPERIENCED: Person directly experienced an event or incident.
   TOLD: Arjun communicated a statement to Rahul

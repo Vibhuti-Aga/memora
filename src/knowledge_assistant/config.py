@@ -8,7 +8,18 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 class Settings(BaseSettings):
+    _display_name: str | None = PrivateAttr(default=None)
+
+    @property
+    def display_name(self) -> str | None:
+        return self._display_name
+
+    _username: str | None = PrivateAttr(default=None)
     _owner: str = PrivateAttr(default="legacy")
+
+    @property
+    def username(self) -> str | None:
+        return self._username
 
     @property
     def owner(self) -> str:

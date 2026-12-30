@@ -50,6 +50,10 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(narrator_for(chunks[:1]), "Nina Rao")
         self.assertIsNone(narrator_for([{"text": "My father is Rajesh."}]))
 
+    def test_occupation_is_not_a_name(self):
+        self.assertIsNone(narrator_for([{"text": "I am a software engineer."}]))
+        self.assertEqual(narrator_for([{"text": "My name is Nina Rao."}]), "Nina Rao")
+
     def test_no_invented_speaker(self):
         fact = RelationFact(source="@narrator", target="ABC", relation_type="WORKS_FOR",
                             relation_description="employer", evidence_chunk_id="1",

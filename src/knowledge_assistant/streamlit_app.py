@@ -147,7 +147,8 @@ def documents_page():
         st.rerun()
     st.caption("For notes, an omitted date defaults to today when extraction finds a clearly current fact. Historical fact dates are kept separate.")
     narrator = st.text_input("Narrator for new documents (optional)",
-        help="Use the same full name across notes. Leave blank for automatic detection from 'My name is …'.")
+        placeholder=user.get("display_name") or user["username"],
+        help="Leave blank to use a self-introduction or your preferred name.")
     upload_tab, text_tab = st.tabs(["Upload file", "Type or paste text"])
     with upload_tab:
         with st.form("upload"):
@@ -202,8 +203,8 @@ def documents_page():
             if doc["graph_sync_status"] == "failed" and doc.get("graph_sync_error"):
                 st.error(doc["graph_sync_error"])
             metadata = doc.get("metadata") or {}
-            existing = metadata.get("narrator")
-            name = a.text_input("Narrator", value=existing or "", disabled=bool(existing),
+            existing = None if metadata.get("narrator_fallback") else metadata.get("narrator")
+            name = a.text_input("Narrator", value=existing or "", disabled=bool(existing), placeholder=metadata.get("narrator") or user["username"],
                                 key=f"speaker-{doc['id']}")
             stats = metadata.get("graph_extraction", {})
             if stats.get("memory_failed"):
@@ -391,6 +392,10 @@ def review_page():
                 st.write(f"{item['source_entity_id']} — **{item['relation_type']}** — {item['target_entity_id']}")
                 st.write(f"> {item['quote']}")
                 st.caption(f"Document {item['document_id']} · chunk {item['chunk_id']}")
+                proposal = item.get("proposal")
+                if proposal:
+                    st.caption(f"Proposed {proposal['operation']} · {proposal['assertion_type']} · "
+                               f"Extraction confidence {proposal.get('confidence')}")
                 choices = ["Ongoing", "Ended", "Planned", "Reject"]
                 current_choice = {"current": "Ongoing", "historical": "Ended", "future": "Planned", "not_applicable": "Timeless"}.get(item.get("temporal_status"), "Ongoing")
                 choice = st.radio("Status", choices, index=choices.index(current_choice) if current_choice in choices else 0,
@@ -440,6 +445,7 @@ def sign_in():
                 return
             st.session_state.clear()
             st.session_state.token = result["token"]
+            st.session_state.edit_name = creating
             st.rerun()
 
 
@@ -459,6 +465,35 @@ try:
 except RuntimeError as exc:
     st.error(str(exc))
     st.stop()
+if st.session_state.get("edit_name"):
+    _, panel, _ = st.columns([1, 2, 1])
+    with panel:
+        st.subheader("What should we call you?")
+        st.write("We’ll use this name for new personal notes. Your sign-in username stays the same.")
+        with st.form("preferred_name"):
+            name = st.text_input("Your name", value=user.get("display_name") or "",
+                                 placeholder="e.g. Angelina", max_chars=100)
+            save = st.form_submit_button("Continue", type="primary")
+        if save:
+            from knowledge_assistant.identity import valid_name
+            if not valid_name(" ".join(name.split())):
+                st.error("Enter a name using letters, spaces, apostrophes or hyphens.")
+            else:
+                try:
+                    api("PATCH", "/auth/me", json={"display_name": name.strip()})
+                except RuntimeError as exc:
+                    st.error(str(exc))
+                else:
+                    st.session_state.pop("edit_name", None)
+                    st.rerun()
+        if st.button("Cancel" if user.get("display_name") else "Skip for now"):
+            st.session_state.pop("edit_name", None)
+            st.rerun()
+    st.stop()
+st.sidebar.write(user.get("display_name") or user["username"])
 st.sidebar.caption("Signed in as " + user["username"])
+if st.sidebar.button("Edit name"):
+    st.session_state.edit_name = True
+    st.rerun()
 page = st.sidebar.radio("Workspace", ["Chat", "Documents", "Graph", "Memory", "Review"])
 {"Chat": chat_page, "Documents": documents_page, "Graph": graph_page, "Memory": memory_page, "Review": review_page}[page]()

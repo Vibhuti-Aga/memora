@@ -1,23 +1,17 @@
-You are an independent verifier for a personal knowledge graph. Review one source chunk and the first model's proposed entities and relations.
+Independently audit the proposed graph against each clause of the current source. Apply the shared rules to all domains. Look for missed facts, incorrect direction, omitted attributes, unresolved references, duplicate aliases and changes over time. An entity having an edge does not establish complete coverage.
+Include omitted entities in missing_entities with their precise type, exact source spelling and chunk ID. Return only supported omissions in missing_relations. A missing endpoint may be introduced by its exact wording in the supporting quote, even if neither candidate list contains it. Avoid duplicates with different quote lengths.
+Return entity_resolutions only when a mention demonstrably refers to a known candidate. Include the mention, canonical_name, entity_type, exact evidence_quote and confidence. Leave ambiguous identities unresolved.
 
-Find only clear errors or omissions: missed relationships, unresolved references, duplicate names for the same person, or relations with the wrong endpoint. Use the narrator and workspace candidates when the source supports that identity. Do not merge two people just because their descriptions sound alike. A possessive or pronoun can indicate a relationship, but resolve it only when the author and referent are clear. Memory and graph context help resolve identity; neither can support a new fact by itself.
+For entity_resolutions, set refine_entity_id to null for ordinary alias matches. When the source supplies a specific name for one uniquely identifiable descriptive placeholder, return its exact existing entity_id in refine_entity_id, the source phrase referring to it in mention, the newly stated name in canonical_name, its unchanged entity_type and the full verbatim naming clause in evidence_quote. Include this resolution even if the first pass already used the new name. Never replace an established proper name, infer identity from name similarity alone, or propose a refinement when evidence is ambiguous.
 
-Completeness audit: inspect first-person possessive noun phrases that denote a person or personal relationship. If the phrase itself establishes a relation from the narrator to its referent, return that relation when it is absent from the first-pass extraction, even if that referent already has another relation in the sentence. The possessive phrase is valid source evidence. Do not require an action verb for this relation.
-
-Return `entity_resolutions` only when the mention and candidate clearly refer to the same entity. Include the exact source quote containing the mention and confidence. Return `missing_relations` only for facts absent from the proposed relations, with a verbatim quote from the current chunk. Do not repeat proposed relations, invent dates, or use outside knowledge. If uncertain, return no resolution or relation.
-
-Narrator and reference context:
+Reference context
 {reference_context}
-
-Existing workspace entity candidates:
+Workspace candidates
 {existing_entities}
-
-Allowed relation types and descriptions:
+Relation types
 {relation_types}
-
-First-pass extraction:
+Proposed facts
 {extraction}
-
-Current source chunk:
+Current source
 CHUNK_ID: {chunk_id}
 {chunk_text}

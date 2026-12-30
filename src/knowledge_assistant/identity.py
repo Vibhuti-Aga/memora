@@ -17,7 +17,7 @@ def narrator_for(chunks, supplied=None):
                 names[name.casefold()] = name
         for name in SELF_IDENTIFICATION.findall(chunk["text"]):
             name = " ".join(name.split())
-            if valid_name(name) and name.casefold() not in {"going", "working", "trying", "doing", "feeling", "happy", "sad", "in", "at"}:
+            if valid_name(name) and all(part[0].isupper() for part in name.split()) and name.casefold() not in {"going", "working", "trying", "doing", "feeling", "happy", "sad", "in", "at"}:
                 names[name.casefold()] = name
     if supplied:
         supplied = " ".join(supplied.split())
