@@ -8,6 +8,10 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 class Settings(BaseSettings):
+    calendar_client_id: str = Field(default="", alias="CALENDAR_CLIENT_ID")
+    calendar_client_secret: SecretStr = Field(default=SecretStr(""), alias="CALENDAR_CLIENT_SECRET")
+    calendar_token_key: SecretStr = Field(default=SecretStr(""), alias="CALENDAR_TOKEN_KEY")
+    calendar_redirect_uri: str = Field(default="http://127.0.0.1:8000/oauth2callback", alias="CALENDAR_REDIRECT_URI")
     _display_name: str | None = PrivateAttr(default=None)
 
     @property
@@ -54,6 +58,8 @@ class Settings(BaseSettings):
     google_api_key: SecretStr | None = Field(default=None, alias="GOOGLE_API_KEY")
     generation_api_key: SecretStr | None = Field(default=None, alias="GENERATION_API_KEY")
     groq_api_key: SecretStr | None = Field(default=None, alias="GROQ_API_KEY")
+    whisper_api_key: SecretStr | None = Field(default=None, alias="WHISPER_API_KEY")
+    whisper_model: str = Field(default="whisper-large-v3", alias="WHISPER_MODEL", min_length=1)
     llm_context_length: int = Field(alias="LLM_CONTEXT_LENGTH")
     llm_temperature: float = Field(alias="LLM_TEMPERATURE", ge=0, le=2)
     llm_timeout_seconds: float = Field(alias="LLM_TIMEOUT_SECONDS", gt=0)

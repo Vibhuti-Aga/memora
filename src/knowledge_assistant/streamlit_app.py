@@ -1,3 +1,4 @@
+from knowledge_assistant import reminder_ui
 from datetime import date
 
 import requests
@@ -129,7 +130,35 @@ def chat_page():
                     st.json(message.get("critique_trace", []))
 
 
+def scan_preview(doc_id):
+    @st.fragment(run_every=5)
+    def preview():
+        try:
+            data = st.session_state.get("scan_preview_"+doc_id) or api("GET", "/reminders")
+        except RuntimeError:
+            st.caption("Check the Reminders tab for task updates.")
+            return
+        pending = next((x for x in data["scans"] if x["id"] == doc_id), None)
+        if pending:
+            if pending["reminder_scan"] == "failed":
+                st.warning("Reminder scan failed. Retry in Reminders.")
+            else:
+                st.caption("Looking for tasks and progress updates…")
+            return
+        matches = [t for t in data["tasks"] if any(h.get("document") == doc_id for h in t["history"])]
+        st.session_state["scan_preview_"+doc_id] = {"scans": [], "tasks": matches}
+        if matches:
+            st.write(f"{len(matches)} task updates · Review in Reminders before scheduling")
+            for task in matches:
+                st.text(f'{reminder_ui.LABELS[task["status"]]} · {task["title"]} · {task["due"] or "No deadline"}')
+        else:
+            st.caption("No task changes found.")
+    preview()
+
+
 def show_ingestion(result):
+    if not result["duplicate"] and result["doc_type"].strip().casefold() in {"notes", "note", "journal", "diary"}:
+        scan_preview(result["id"])
     if result["duplicate"]:
         st.info("Already stored. Use Re-sync on the existing document to assign a narrator.")
     elif result["graph_sync_status"] == "failed":
@@ -141,6 +170,51 @@ def show_ingestion(result):
         st.json(result["extraction_stats"])
 
 
+def voice_note(narrator):
+    st.caption("Transcribe sends audio to Groq Whisper. Memora saves only the text you approve.")
+    mode = st.radio("Audio source", ["Record", "Upload"], horizontal=True)
+    if mode == "Record":
+        audio = st.audio_input("Record your note")
+    else:
+        audio = st.file_uploader("Choose audio", type=["wav", "mp3", "m4a", "ogg", "flac", "webm", "mp4", "mpeg", "mpga"])
+        if audio:
+            st.audio(audio)
+    st.caption(f"Upload limit {app_settings().max_upload_bytes / 1048576:g} MiB")
+    if st.button("Transcribe", disabled=not audio):
+        try:
+            with st.spinner("Transcribing audio…"):
+                result = api("POST", "/voice/transcribe", files={"file": (audio.name, audio.getvalue(), audio.type)})
+            st.session_state.voice_draft = result["text"]
+        except RuntimeError as exc:
+            st.error(str(exc))
+    if "voice_draft" not in st.session_state:
+        return
+    with st.form("voice-note"):
+        title = st.text_input("Note title", value="Voice note")
+        text = st.text_area("Review and edit transcript", key="voice_draft", height=220)
+        tags = st.text_input("Tags, comma separated", key="voice-tags")
+        doc_date = st.date_input("Document date", value=None, key="voice-date")
+        save = st.form_submit_button("Save voice note", type="primary")
+        discard = st.form_submit_button("Discard transcript")
+    if discard:
+        del st.session_state.voice_draft
+        st.rerun()
+    if save:
+        if not text.strip():
+            st.error("Enter some text before saving.")
+            return
+        try:
+            result = api("POST", "/documents/text", json={
+                "text": text.strip(), "title": title.strip() or "Voice note", "doc_type": "notes",
+                "narrator": narrator.strip() or None,
+                "tags": ["voice", *[t.strip() for t in tags.split(",") if t.strip()]],
+                "document_date": doc_date.isoformat() if doc_date else None})
+            show_ingestion(result)
+            del st.session_state.voice_draft
+        except RuntimeError as exc:
+            st.error(str(exc))
+
+
 def documents_page():
     st.header("Documents")
     if st.button("Refresh document status"):
@@ -149,7 +223,9 @@ def documents_page():
     narrator = st.text_input("Narrator for new documents (optional)",
         placeholder=user.get("display_name") or user["username"],
         help="Leave blank to use a self-introduction or your preferred name.")
-    upload_tab, text_tab = st.tabs(["Upload file", "Type or paste text"])
+    upload_tab, text_tab, voice_tab = st.tabs(["Upload file", "Type or paste text", "Voice note"])
+    with voice_tab:
+        voice_note(narrator)
     with upload_tab:
         with st.form("upload"):
             file = st.file_uploader("Markdown, text, or PDF", type=["md", "txt", "pdf"])
@@ -220,7 +296,7 @@ def documents_page():
                     st.rerun()
                 except Exception as exc:
                     st.error(str(exc))
-            if d.button("Delete", key=f"delete-{doc['id']}"):
+            if d.button("Delete", help="Tracked tasks and Google events remain separate. Manage them in Reminders.", key=f"delete-{doc['id']}"):
                 try:
                     api("DELETE", f"/documents/{doc['id']}"); st.rerun()
                 except Exception as exc:
@@ -495,5 +571,5 @@ st.sidebar.caption("Signed in as " + user["username"])
 if st.sidebar.button("Edit name"):
     st.session_state.edit_name = True
     st.rerun()
-page = st.sidebar.radio("Workspace", ["Chat", "Documents", "Graph", "Memory", "Review"])
-{"Chat": chat_page, "Documents": documents_page, "Graph": graph_page, "Memory": memory_page, "Review": review_page}[page]()
+page = st.sidebar.radio("Workspace", ["Chat", "Documents", "Reminders", "Graph", "Memory", "Review"])
+{"Chat": chat_page, "Reminders": lambda: reminder_ui.render(api), "Documents": documents_page, "Graph": graph_page, "Memory": memory_page, "Review": review_page}[page]()

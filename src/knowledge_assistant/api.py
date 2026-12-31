@@ -4,13 +4,16 @@ import threading
 from typing import Any
 from uuid import UUID, uuid4
 
-from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import BackgroundTasks, Body, Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel, Field
 from psycopg import Error as PsycopgError
 from starlette.concurrency import run_in_threadpool
 
 from knowledge_assistant.config import Settings
 from knowledge_assistant.auth import router as auth_router, get_settings
+from knowledge_assistant.voice import router as voice_router
+from knowledge_assistant.reminders import router as reminders_router, scan_notes
+from knowledge_assistant.calendar_sync import router as calendar_router
 from knowledge_assistant.database import close_connection_pools, postgres_connection
 from knowledge_assistant.graph_sync import (
     DocumentGraphSyncService,
@@ -54,6 +57,9 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Local Knowledge Assistant", lifespan=lifespan)
 app.include_router(auth_router)
+app.include_router(voice_router)
+app.include_router(reminders_router)
+app.include_router(calendar_router)
 
 
 class IngestResponse(BaseModel):
@@ -160,6 +166,7 @@ def health(request: Request) -> dict[str, object]:
 
 @app.post("/documents", response_model=IngestResponse)
 async def upload_document(
+    background: BackgroundTasks,
     response: Response,
     file: UploadFile = File(...),
     doc_type: str = Form(...),
@@ -196,6 +203,7 @@ async def upload_document(
     graph_error = None
     if not duplicate:
         try:
+            background.add_task(scan_notes, settings)
             enqueue_graph_sync(settings, document_id, narrator)
         except Exception as exc:
             graph_status = "failed"
@@ -215,6 +223,7 @@ async def upload_document(
 
 @app.post("/documents/text", response_model=IngestResponse)
 def ingest_text(
+    background: BackgroundTasks,
     body: TextIngestRequest,
     response: Response,
     settings: Settings = Depends(get_settings),
@@ -239,6 +248,7 @@ def ingest_text(
     graph_status, graph_error = "pending", None
     if not duplicate:
         try:
+            background.add_task(scan_notes, settings)
             enqueue_graph_sync(settings, document_id, body.narrator)
         except Exception as exc:
             graph_status = "failed"

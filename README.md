@@ -91,3 +91,21 @@ Host administrators and direct database access remain privileged. Existing
 maintenance scripts default to the original workspace. Future migrations that
 change knowledge tables must also upgrade the user schemas listed by accounts.
 Keep both services on loopback unless deployed behind HTTPS with access controls.
+
+## Voice notes
+
+Set `WHISPER_API_KEY` in the local `.env` and restart the API. The default
+`WHISPER_MODEL` is `whisper-large-v3`. In **Documents → Voice note**, record
+with microphone permission on localhost or HTTPS, or upload an audio file
+within `MAX_UPLOAD_BYTES`. **Transcribe** sends audio to Groq through the
+authenticated `POST /voice/transcribe` endpoint. Edit the text and choose
+**Save voice note** to use normal note ingestion, including graph sync and
+memory consolidation. Memora does not keep an audio attachment.
+
+### Note reminders and Google Calendar
+
+Run the migrations before starting Memora. New documents of type notes, note, journal or diary queue a separate structured model call per note. This includes approved voice transcripts. Relative dates use the note date or save time in Asia/Kolkata. The prompt includes up to 80 tasks from the signed-in account, prioritizing open work. Retry interrupted scans in Reminders. Existing notes are not scanned automatically.
+
+For optional Calendar publishing, enable Google Calendar API and create a Google OAuth web client. Register `http://127.0.0.1:8000/oauth2callback` exactly, add test users while in testing, and set CALENDAR_CLIENT_ID and CALENDAR_CLIENT_SECRET in the local .env. Generate CALENDAR_TOKEN_KEY once with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Keep this key private and stable. Use HTTPS for non-local deployments and exclude OAuth query strings from logs.
+
+In Reminders, connect Google, grant access and refresh. Select a task and confirm a time. Only the task title and scheduling details go to the primary calendar. Events are private, last 15 minutes and have a popup 10 minutes before. Date-only tasks suggest 09:00 IST. Repeating actions produce one occurrence. Changes in Google do not sync back. Updating or removing a Calendar event requires confirmation in Memora. Disconnecting clears the stored grant and leaves events intact. Tasks and their activity history are independent records retained after source note deletion.

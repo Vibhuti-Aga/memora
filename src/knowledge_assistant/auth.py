@@ -43,7 +43,7 @@ def provision(conn, base, scoped):
     schema = scoped.postgres_schema
     conn.execute(f'CREATE SCHEMA "{schema}"')
     for table in ("documents", "chunks", "memory_items", "relation_assertions", "relation_catalog",
-                  "relation_extraction_reviews", "graph_sync_jobs"):
+                  "relation_extraction_reviews", "graph_sync_jobs", "reminders"):
         conn.execute(f'CREATE TABLE "{schema}".{table} (LIKE "{base.postgres_schema}".{table} INCLUDING ALL)')
     # LIKE copies indexes and checks, but omits foreign keys.
     for table, column, parent in (("chunks", "document_id", "documents"),

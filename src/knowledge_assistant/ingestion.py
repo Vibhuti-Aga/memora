@@ -224,6 +224,9 @@ def persist_document(
                     raise RuntimeError("Duplicate content conflict occurred without a matching document row")
                 return str(existing[0]), True
             document_id = inserted[0]
+            if doc_type.strip().casefold() in {"notes", "note", "journal", "diary"}:
+                connection.execute(f'UPDATE "{schema}".documents SET reminder_scan=%s WHERE id=%s',
+                                   ("queued", document_id))
             with connection.cursor() as cursor:
                 cursor.executemany(
                     f"""INSERT INTO \"{schema}\".chunks

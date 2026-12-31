@@ -34,7 +34,7 @@ def main() -> int:
         except (URLError, TimeoutError):
             api_process = subprocess.Popen(
                 [sys.executable, "-m", "uvicorn", "knowledge_assistant.api:app",
-                 "--host", api_host, "--port", str(settings.api_port)], cwd=root, env=env
+                 "--host", api_host, "--port", str(settings.api_port), "--no-access-log"], cwd=root, env=env
             )
             owns_api = True
             for _ in range(60):
