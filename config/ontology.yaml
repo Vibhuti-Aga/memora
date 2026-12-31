@@ -7,6 +7,7 @@ entity_types:
 - Concept
 - Place
 - Event
+- Technology
 entity_type_descriptions:
   Entity: A graph entity whose more specific type is not known yet.
   Person: An individual human.
@@ -16,6 +17,7 @@ entity_type_descriptions:
   Concept: An abstract idea, subject, method, or technique.
   Place: A geographic or physical location.
   Event: A specific incident or occurrence, including an accident.
+  Technology: Cloud deployment platform
 relation_types:
 - WORKS_FOR
 - WORKS_ON
@@ -46,6 +48,8 @@ relation_types:
 - COLLEAGUE_OF
 - HAS_GIRLFRIEND
 - CAN_SEDUCE
+- UPDATED_FRONT_END_OF
+- PLANS_DEPLOYMENT_ON
 relation_descriptions:
   WORKS_FOR: Person is employed by or formally affiliated with an organization.
   WORKS_ON: Person or organization participates in an ongoing task or project.
@@ -78,6 +82,8 @@ relation_descriptions:
   COLLEAGUE_OF: Person is a colleague of another person.
   HAS_GIRLFRIEND: person has a girlfriend as a romantic partner
   CAN_SEDUCE: Is capable of seducing the target
+  UPDATED_FRONT_END_OF: The subject updated the front end of a project.
+  PLANS_DEPLOYMENT_ON: The subject plans to deploy on a platform.
 memory_categories:
 - preference
 - personal_fact

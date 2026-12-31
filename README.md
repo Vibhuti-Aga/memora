@@ -1,7 +1,6 @@
 # Memora
 
-Memora is a personal knowledge assistant for notes and documents. Streamlit
-connects to a FastAPI backend that combines PostgreSQL vector and keyword
+Memora is a personal knowledge assistant for notes and documents. The Next.js and Streamlit frontends both connect to a FastAPI backend that combines PostgreSQL vector and keyword
 search with Neo4j graph traversal. LangGraph coordinates extraction, evidence
 review and cited answers.
 
@@ -29,6 +28,19 @@ docker compose up -d --wait
 PYTHONPATH=src python -m alembic upgrade head
 PYTHONPATH=src python scripts/run_local.py
 ```
+
+### Next.js website
+
+For the React and Tailwind interface, install Node.js 20.20 or later. After the Python and database setup above, use the following commands in place of the last launcher command.
+
+```bash
+npm ci --prefix web
+PYTHONPATH=src python scripts/run_local.py --web
+```
+
+Visit http://127.0.0.1:3000 and sign in with your existing Memora account. If FastAPI is already running at the default address, you can also run `cd web && npm run build && npm start -- --hostname 127.0.0.1`. Set the server environment variable `MEMORA_API` to override the default API address. Keep Google and Groq credentials in the backend environment. The Calendar callback still goes to FastAPI.
+
+### Streamlit
 
 Open the Streamlit URL printed by the launcher (configured by `STREAMLIT_HOST` and `STREAMLIT_PORT` in `.env`). The launcher starts FastAPI on `API_HOST` and `API_PORT` first and keeps it running while Streamlit is open. Stop the combined application with Ctrl+C.
 
@@ -81,7 +93,7 @@ empty workspace for each user.
 
 The API issues a 12-hour bearer token from `POST /auth/register` and
 `POST /auth/login` with JSON username and password. Send the token in the Authorization header with the Bearer
-scheme. Use `POST /auth/logout` to revoke a session. The UI keeps tokens in
+scheme. Use `POST /auth/logout` to revoke a session. Next.js uses an HTTP-only session cookie and forwards requests through its server. Streamlit keeps tokens in
 Streamlit session state. Reloading the tab may require a new sign-in.
 
 The local server uses a shared database service account. Workspace isolation is

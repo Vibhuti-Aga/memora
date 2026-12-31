@@ -50,3 +50,4 @@ uploads/
 /scripts/reclassify_pending_relations.py
 /probe-requirements.txt
 /prompts/probe_model.txt
+/web/.next/

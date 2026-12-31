@@ -1,6 +1,7 @@
-"""Launch FastAPI and Streamlit together for local development."""
+"""Launch FastAPI and either Next.js or Streamlit together for local development."""
 from __future__ import annotations
 
+import argparse
 import os
 from pathlib import Path
 import socket
@@ -14,16 +15,23 @@ from knowledge_assistant.config import Settings
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--web", action="store_true", help="Launch Next.js instead of Streamlit")
+    args = parser.parse_args()
     settings = Settings()
     root = Path(__file__).resolve().parents[1]
     env = {**os.environ, "PYTHONPATH": str(root / "src")}
     api_host = settings.api_host
     api_connect_host = "127.0.0.1" if api_host in {"0.0.0.0", "::"} else api_host
     api_base = f"http://{api_connect_host}:{settings.api_port}"
+    next_cli = root / "web/node_modules/next/dist/bin/next"
+    if args.web and not next_cli.exists():
+        raise RuntimeError("Install the frontend with npm ci --prefix web first.")
+    host, port = ("127.0.0.1", 3000) if args.web else (settings.streamlit_host, settings.streamlit_port)
     with socket.socket() as probe:
-        if probe.connect_ex((settings.streamlit_host, settings.streamlit_port)) == 0:
+        if probe.connect_ex((host, port)) == 0:
             raise RuntimeError(
-                f"STREAMLIT_PORT {settings.streamlit_port} is already in use. Stop the existing Streamlit process, then retry."
+                f"Frontend port {port} is already in use."
             )
     api_process = None
     owns_api = False
@@ -48,6 +56,12 @@ def main() -> int:
             else:
                 raise TimeoutError(f"FastAPI did not become ready at {api_base}")
         print(f"FastAPI: {api_base}")
+        if args.web:
+            print(f"Memora: http://{host}:{port}")
+            return subprocess.call(
+                ["node", str(next_cli), "dev", "--webpack", "--hostname", host, "--port", str(port)],
+                cwd=root / "web", env={**env, "MEMORA_API": api_base},
+            )
         print(f"Streamlit: http://{settings.streamlit_host}:{settings.streamlit_port}")
         ui_process = subprocess.Popen(
             [sys.executable, "-m", "streamlit", "run", "src/knowledge_assistant/streamlit_app.py",
