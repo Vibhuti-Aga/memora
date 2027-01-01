@@ -1,24 +1,22 @@
 """Note-based task suggestions. Model output never authorizes a Calendar write."""
-from datetime import date, datetime
+
 import json
 import logging
-from typing import Literal
+from datetime import date, datetime
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel
 
-from .auth import get_settings
-from .config import Settings
-from .database import postgres_connection
-from .llm import structured_chat
+from knowledge_assistant.config import Settings
+from knowledge_assistant.database import postgres_connection
+from knowledge_assistant.integrations.llm import structured_chat
+from knowledge_assistant.schemas.reminders import Edit, Status
+from knowledge_assistant.services.errors import ServiceError
 
-router = APIRouter(prefix="/reminders")
 TZ = ZoneInfo("Asia/Kolkata")
-Status = Literal["pending", "in_progress", "completed", "cancelled"]
 
 
 class Change(BaseModel, extra="forbid"):
@@ -83,16 +81,27 @@ def apply_changes(conn, schema, doc, text, existing, result):
         if not old and item.status in ("completed", "cancelled"):
             continue
         due = normalize_due(item.due) or (old and old["due"])
-        history = record(item.status, due, document=str(doc["id"]), note=doc["title"],
-                         evidence=item.evidence, reference=str(doc["reference"]))
+        history = record(
+            item.status,
+            due,
+            document=str(doc["id"]),
+            note=doc["title"],
+            evidence=item.evidence,
+            reference=str(doc["reference"]),
+        )
         if old:
             # A manual edit made during inference takes precedence.
-            conn.execute(f'''UPDATE "{schema}".reminders SET status=%s,due=%s,
+            conn.execute(
+                f'''UPDATE "{schema}".reminders SET status=%s,due=%s,
                 history=history || %s, updated=clock_timestamp() WHERE id=%s AND updated=%s''',
-                (item.status, due, history, old["id"], old["updated"]))
+                (item.status, due, history, old["id"], old["updated"]),
+            )
         else:
-            conn.execute(f'''INSERT INTO "{schema}".reminders(title,status,due,history)
-                VALUES (%s,%s,%s,%s)''', (title, item.status, due, history))
+            conn.execute(
+                f'''INSERT INTO "{schema}".reminders(title,status,due,history)
+                VALUES (%s,%s,%s,%s)''',
+                (title, item.status, due, history),
+            )
 
 
 def scan_notes(settings):
@@ -100,7 +109,7 @@ def scan_notes(settings):
     while True:
         with postgres_connection(settings) as conn, conn.cursor(row_factory=dict_row) as cur:
             # Serialize scans per account so the next note sees earlier changes.
-            cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("notes:"+schema,))
+            cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("notes:" + schema,))
             doc = cur.execute(f'''SELECT id,title,coalesce(metadata->>'document_date',
                 (created_at AT TIME ZONE 'Asia/Kolkata')::text) AS reference
                 FROM "{schema}".documents WHERE reminder_scan='queued'
@@ -109,25 +118,35 @@ def scan_notes(settings):
                 return
             try:
                 with conn.transaction():
-                    text = "\n".join(r["text"] for r in cur.execute(
-                        f'SELECT text FROM "{schema}".chunks WHERE document_id=%s ORDER BY ordinal',
-                        (doc["id"],)).fetchall())
+                    text = "\n".join(
+                        r["text"]
+                        for r in cur.execute(
+                            f'SELECT text FROM "{schema}".chunks WHERE document_id=%s ORDER BY ordinal',
+                            (doc["id"],),
+                        ).fetchall()
+                    )
                     existing = cur.execute(f'''SELECT id,title,status,due,updated FROM "{schema}".reminders
                         ORDER BY status IN ('completed','cancelled'), updated DESC LIMIT 80''').fetchall()
-                    payload = dict(reference=doc["reference"], narrator=settings.display_name or settings.username,
-                                   existing=existing, note=text)
-                    result = structured_chat(settings, Changes).invoke(PROMPT + json.dumps(payload, default=str))
+                    payload = dict(
+                        reference=doc["reference"],
+                        narrator=settings.display_name or settings.username,
+                        existing=existing,
+                        note=text,
+                    )
+                    result = structured_chat(settings, Changes).invoke(
+                        PROMPT + json.dumps(payload, default=str)
+                    )
                     apply_changes(conn, schema, doc, text, existing, result)
                     state = "done"
             except Exception as exc:
                 logging.warning("Reminder scan failed (%s)", type(exc).__name__)
                 state = "failed"
-            cur.execute(f'UPDATE "{schema}".documents SET reminder_scan=%s WHERE id=%s',
-                        (state, doc["id"]))
+            cur.execute(
+                f'UPDATE "{schema}".documents SET reminder_scan=%s WHERE id=%s', (state, doc["id"])
+            )
 
 
-@router.get("")
-def overview(settings: Settings = Depends(get_settings)):
+def overview(settings: Settings):
     schema = settings.postgres_schema
     with postgres_connection(settings) as conn, conn.cursor(row_factory=dict_row) as cur:
         tasks = cur.execute(f'''SELECT * FROM "{schema}".reminders
@@ -137,28 +156,28 @@ def overview(settings: Settings = Depends(get_settings)):
         return dict(tasks=tasks, scans=scans)
 
 
-@router.post("/scan/{document_id}")
-def retry(document_id: UUID, settings: Settings = Depends(get_settings)):
+def retry(document_id: UUID, settings: Settings):
     with postgres_connection(settings) as conn:
-        if not conn.execute(f'''UPDATE "{settings.postgres_schema}".documents
+        if not conn.execute(
+            f'''UPDATE "{settings.postgres_schema}".documents
                 SET reminder_scan='queued' WHERE id=%s AND reminder_scan IS DISTINCT FROM 'done' ''',
-                (document_id,)).rowcount:
-            raise HTTPException(409, "Note missing or already processed")
+            (document_id,),
+        ).rowcount:
+            raise ServiceError(409, "Note missing or already processed")
     return {"queued": True}
 
 
-class Edit(BaseModel):
-    status: Status
-
-
-@router.patch("/{task_id}")
-def edit(task_id: UUID, body: Edit, settings: Settings = Depends(get_settings)):
+def edit(task_id: UUID, body: Edit, settings: Settings):
     schema = settings.postgres_schema
     with postgres_connection(settings) as conn:
-        row = conn.execute(f'SELECT due FROM "{schema}".reminders WHERE id=%s FOR UPDATE',
-                           (task_id,)).fetchone()
+        row = conn.execute(
+            f'SELECT due FROM "{schema}".reminders WHERE id=%s FOR UPDATE', (task_id,)
+        ).fetchone()
         if not row:
-            raise HTTPException(404, "Unknown reminder")
-        conn.execute(f'''UPDATE "{schema}".reminders SET status=%s, updated=clock_timestamp(),
-            history=history || %s WHERE id=%s''', (body.status, record(body.status, row[0], manual=True), task_id))
+            raise ServiceError(404, "Unknown reminder")
+        conn.execute(
+            f'''UPDATE "{schema}".reminders SET status=%s, updated=clock_timestamp(),
+            history=history || %s WHERE id=%s''',
+            (body.status, record(body.status, row[0], manual=True), task_id),
+        )
     return {"status": body.status}

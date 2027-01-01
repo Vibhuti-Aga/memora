@@ -22,7 +22,7 @@ from transformers import AutoTokenizer
 
 from knowledge_assistant.config import PROJECT_ROOT, Settings
 from knowledge_assistant.database import postgres_connection
-from knowledge_assistant.originals import stage_original
+from knowledge_assistant.services.originals import stage_original
 
 
 ALLOWED_EXTENSIONS = {".md", ".txt", ".pdf"}

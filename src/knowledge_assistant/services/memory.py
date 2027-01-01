@@ -6,11 +6,11 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from knowledge_assistant.llm import structured_chat
+from knowledge_assistant.integrations.llm import structured_chat
 from knowledge_assistant.config import PROJECT_ROOT, Settings
 from knowledge_assistant.database import postgres_connection
-from knowledge_assistant.extraction import load_ontology
-from knowledge_assistant.llm_errors import invoke_with_retry
+from knowledge_assistant.services.extraction import load_ontology
+from knowledge_assistant.integrations.llm_errors import invoke_with_retry
 
 
 class MemoryOperation(BaseModel):

@@ -3,12 +3,12 @@ import base64
 from functools import lru_cache
 from uuid import UUID
 
-from .database import postgres_connection
+from knowledge_assistant.database import postgres_connection
 
 
 @lru_cache(maxsize=1)
 def storage():
-    from .aws_clients import client
+    from knowledge_assistant.integrations.aws_clients import client
     return client("s3")
 
 

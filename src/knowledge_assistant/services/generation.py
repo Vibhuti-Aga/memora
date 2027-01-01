@@ -3,20 +3,19 @@ from __future__ import annotations
 import json
 import threading
 from typing import Annotated, Any, TypedDict
-from uuid import UUID
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, RemoveMessage
+from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from pydantic import BaseModel, ConfigDict, Field
-from langgraph.checkpoint.postgres import PostgresSaver
 
-from knowledge_assistant.llm import structured_chat
 from knowledge_assistant.config import PROJECT_ROOT, Settings
-from knowledge_assistant.critique import CritiqueService
 from knowledge_assistant.database import postgres_connection
-from knowledge_assistant.llm_errors import invoke_with_retry
-from knowledge_assistant.retrieval import RetrievalFilters, RetrievedChunk
+from knowledge_assistant.integrations.llm import structured_chat
+from knowledge_assistant.integrations.llm_errors import invoke_with_retry
+from knowledge_assistant.schemas.retrieval import RetrievalFilters, RetrievedChunk
+from knowledge_assistant.services.critique import CritiqueService
 
 
 class GeneratedAnswer(BaseModel):
@@ -26,23 +25,7 @@ class GeneratedAnswer(BaseModel):
     citations: list[int] = Field(default_factory=list)
 
 
-class Citation(BaseModel):
-    chunk_id: UUID
-    document_id: UUID
-    title: str
-    original_filename: str
-    page: int | None
-    heading: str | None
-    text: str
-    metadata: dict[str, Any]
-
-
-class ChatResult(BaseModel):
-    answer: str
-    citations: list[Citation]
-    critique_trace: list[dict[str, Any]]
-    insufficient_context: bool
-    thread_id: str
+from knowledge_assistant.schemas.chat import ChatResult, Citation
 
 
 class GenerationState(TypedDict, total=False):

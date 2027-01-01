@@ -6,9 +6,9 @@ import time
 from uuid import UUID
 
 from knowledge_assistant.config import Settings
-from knowledge_assistant.originals import upload_one
+from knowledge_assistant.services.originals import upload_one
 from knowledge_assistant.database import postgres_connection
-from knowledge_assistant.graph_jobs import _workspace_settings, process_one_job
+from knowledge_assistant.services.graph_jobs import _workspace_settings, process_one_job
 
 
 def publish_one(settings, client, url):
@@ -50,11 +50,11 @@ def main():
     logging.info("Starting %s worker", role)
     base = Settings()
     if role in ("publish", "consume"):
-        from .aws_clients import client as aws_client
+        from knowledge_assistant.integrations.aws_clients import client as aws_client
         client = aws_client("sqs")
         url = client.get_queue_url(QueueName="memora-graph")["QueueUrl"]
     if role == "reminders":
-        from knowledge_assistant.reminders import scan_notes
+        from knowledge_assistant.services.reminders import scan_notes
 
     while True:
         try:

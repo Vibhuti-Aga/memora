@@ -8,15 +8,15 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from knowledge_assistant.api import app
-from knowledge_assistant.originals import upload_one, remove_original
-from knowledge_assistant.ingestion import ingest_bytes
+from knowledge_assistant.services.originals import upload_one, remove_original
+from knowledge_assistant.services.ingestion import ingest_bytes
 from knowledge_assistant.workers import consume_one, publish_one
-from knowledge_assistant.auth import scoped_settings
+from knowledge_assistant.services.auth import scoped_settings
 from knowledge_assistant.database import postgres_connection
-from knowledge_assistant.extraction import EntityFact, ExtractionResult, RelationFact
-from knowledge_assistant.graph_sync import DocumentGraphSyncService
-from knowledge_assistant.ingestion import PreparedChunk, persist_document
-from knowledge_assistant.retrieval import RetrievalService
+from knowledge_assistant.services.extraction import EntityFact, ExtractionResult, RelationFact
+from knowledge_assistant.services.graph_sync import DocumentGraphSyncService
+from knowledge_assistant.services.ingestion import PreparedChunk, persist_document
+from knowledge_assistant.services.retrieval import RetrievalService
 
 
 class AccountTests(unittest.TestCase):
@@ -53,7 +53,7 @@ class AccountTests(unittest.TestCase):
                 self.assertEqual(client.post("/auth/login", json={**body, "password": "wrong"}).status_code, 401)
                 self.assertEqual(client.post("/auth/login", json=body).status_code, 200)
                 self.assertEqual(client.post("/auth/register", json=body).status_code, 409)
-                from knowledge_assistant.graph_jobs import _workspace_settings
+                from knowledge_assistant.services.graph_jobs import _workspace_settings
                 workers = {w.owner: w for w in _workspace_settings(base)}
                 text = "I work for ExampleOrg."
                 for settings in (first, second):
@@ -73,7 +73,7 @@ class AccountTests(unittest.TestCase):
                     self.assertNotIn(text, message)
                     queue.receive_message.return_value = {"Messages": [
                         {"Body": message, "ReceiptHandle": "receipt"}]}
-                    with patch("knowledge_assistant.graph_jobs.DocumentGraphSyncService") as sync:
+                    with patch("knowledge_assistant.services.graph_jobs.DocumentGraphSyncService") as sync:
                         consume_one(base, queue, "test")
                         consume_one(base, queue, "test")
                         sync.return_value.sync_document.assert_called_once()
@@ -90,7 +90,7 @@ class AccountTests(unittest.TestCase):
                         entities=[EntityFact(canonical_name="ExampleOrg", type="Organization", evidence_chunk_id=cid)],
                         relations=[RelationFact(source="@narrator", target="ExampleOrg", relation_type="WORKS_FOR",
                             relation_description="employer", quote=text, evidence_chunk_id=cid, temporal_status="current")])
-                    with patch("knowledge_assistant.graph_sync.MemoryService.consolidate", return_value={}):
+                    with patch("knowledge_assistant.services.graph_sync.MemoryService.consolidate", return_value={}):
                         service.sync_document(doc)
                         metadata = service._load_document(doc)[0]["metadata"]
                         self.assertEqual(metadata["narrator"], worker.username)
@@ -129,9 +129,9 @@ class AccountTests(unittest.TestCase):
                     self.assertEqual(len(graph["edges"]), 1)
                 self.assertTrue({n["id"] for n in graphs[0]["nodes"]}.isdisjoint(n["id"] for n in graphs[1]["nodes"]))
                 thread_id = str(uuid4())
-                with patch("knowledge_assistant.generation.CritiqueService") as critique, patch(
-                        "knowledge_assistant.generation.structured_chat") as chat:
-                    from knowledge_assistant.generation import ChatService, GeneratedAnswer
+                with patch("knowledge_assistant.services.generation.CritiqueService") as critique, patch(
+                        "knowledge_assistant.services.generation.structured_chat") as chat:
+                    from knowledge_assistant.services.generation import ChatService, GeneratedAnswer
                     from types import SimpleNamespace
                     critique.return_value.run.return_value = SimpleNamespace(
                         chunks=[], critique_trace=[], insufficient_context=True)
@@ -161,7 +161,7 @@ class AccountTests(unittest.TestCase):
                         conn.execute(f'DROP SCHEMA "{settings.postgres_schema}" CASCADE')
                         conn.execute(f'DELETE FROM "{schema}".accounts WHERE id=%s', (uid,))
 
-    @patch("knowledge_assistant.originals.storage")
+    @patch("knowledge_assistant.services.originals.storage")
     def check_original(self, client, settings, doc, data, owner, other, storage):
         enabled = settings.model_copy(update={"originals_bucket": "test-originals"})
         path = f"/documents/{doc}/original"

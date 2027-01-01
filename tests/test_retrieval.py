@@ -3,7 +3,8 @@ from datetime import date
 from uuid import uuid4
 
 from knowledge_assistant.config import Settings
-from knowledge_assistant.retrieval import Candidate, RetrievalFilters, RetrievalService
+from knowledge_assistant.schemas.retrieval import RetrievalFilters
+from knowledge_assistant.services.retrieval import Candidate, RetrievalService
 
 
 class RetrievalUnitTests(unittest.TestCase):

@@ -10,11 +10,12 @@ from langgraph.graph import END, START, StateGraph
 from neo4j import GraphDatabase
 from pydantic import BaseModel, ConfigDict, Field
 
-from knowledge_assistant.llm import structured_chat
 from knowledge_assistant.config import PROJECT_ROOT, Settings
 from knowledge_assistant.database import postgres_connection
-from knowledge_assistant.llm_errors import invoke_with_retry
-from knowledge_assistant.retrieval import RetrievalFilters, RetrievalResponse, RetrievalService
+from knowledge_assistant.integrations.llm import structured_chat
+from knowledge_assistant.integrations.llm_errors import invoke_with_retry
+from knowledge_assistant.schemas.retrieval import RetrievalFilters, RetrievalResponse
+from knowledge_assistant.services.retrieval import RetrievalService
 
 
 class SuggestedFilters(BaseModel):

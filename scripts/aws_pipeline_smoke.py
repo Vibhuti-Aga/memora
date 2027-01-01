@@ -6,10 +6,10 @@ import boto3
 from fastapi.testclient import TestClient
 
 from knowledge_assistant.api import app
-from knowledge_assistant.auth import scoped_settings
+from knowledge_assistant.services.auth import scoped_settings
 from knowledge_assistant.database import postgres_connection
 from knowledge_assistant.workers import consume_one, publish_one
-from knowledge_assistant.originals import upload_one
+from knowledge_assistant.services.originals import upload_one
 
 
 def verify():

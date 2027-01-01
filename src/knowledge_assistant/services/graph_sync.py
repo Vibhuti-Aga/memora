@@ -5,8 +5,8 @@ import json
 import operator
 import logging
 import re
-from knowledge_assistant.identity import FIRST_PERSON, narrator_for, resolve_facts
-from knowledge_assistant.memory import MemoryService
+from knowledge_assistant.services.identity import FIRST_PERSON, narrator_for, resolve_facts
+from knowledge_assistant.services.memory import MemoryService
 from typing import Annotated, Any, TypedDict
 from uuid import UUID
 
@@ -16,10 +16,10 @@ from langgraph.types import Send
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
-from knowledge_assistant.llm import structured_chat
+from knowledge_assistant.integrations.llm import structured_chat
 from knowledge_assistant.config import PROJECT_ROOT, Settings
 from knowledge_assistant.database import postgres_connection
-from knowledge_assistant.extraction import (
+from knowledge_assistant.services.extraction import (
     ExtractionResult,
     Ontology,
     RelationFact,
@@ -33,7 +33,7 @@ from knowledge_assistant.extraction import (
     normalize_relation_name,
     workspace_relation,
 )
-from knowledge_assistant.llm_errors import invoke_with_retry
+from knowledge_assistant.integrations.llm_errors import invoke_with_retry
 
 
 NON_ENTITY_CAPITALIZED_WORDS = {
@@ -879,7 +879,7 @@ def delete_document_from_postgres(settings: Settings, document_id: UUID | str) -
 
 
 def finish_document_deletion(settings: Settings, document_id: UUID | str) -> None:
-    from .originals import remove_original
+    from knowledge_assistant.services.originals import remove_original
     schema = settings.postgres_schema
     with postgres_connection(settings) as connection:
         with connection.transaction():

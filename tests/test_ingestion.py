@@ -2,7 +2,7 @@ import unittest
 
 import fitz
 
-from knowledge_assistant.ingestion import parse_uploaded_file, safe_filename
+from knowledge_assistant.services.ingestion import parse_uploaded_file, safe_filename
 
 
 class FileParsingTests(unittest.TestCase):

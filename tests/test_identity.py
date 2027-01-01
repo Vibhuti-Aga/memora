@@ -5,12 +5,13 @@ from uuid import uuid4
 
 from knowledge_assistant.config import Settings
 from knowledge_assistant.database import close_connection_pools, postgres_connection
-from knowledge_assistant.extraction import ExtractionResult, EntityFact, RelationFact
-from knowledge_assistant.graph_sync import DocumentGraphSyncService
-from knowledge_assistant.identity import narrator_for, resolve_facts
-from knowledge_assistant.ingestion import PreparedChunk, persist_document
-from knowledge_assistant.memory import MemoryConsolidation, MemoryOperation
-from knowledge_assistant.retrieval import RetrievalFilters, RetrievalService
+from knowledge_assistant.services.extraction import ExtractionResult, EntityFact, RelationFact
+from knowledge_assistant.services.graph_sync import DocumentGraphSyncService
+from knowledge_assistant.services.identity import narrator_for, resolve_facts
+from knowledge_assistant.services.ingestion import PreparedChunk, persist_document
+from knowledge_assistant.services.memory import MemoryConsolidation, MemoryOperation
+from knowledge_assistant.schemas.retrieval import RetrievalFilters
+from knowledge_assistant.services.retrieval import RetrievalService
 
 
 class IdentityTests(unittest.TestCase):
@@ -18,7 +19,7 @@ class IdentityTests(unittest.TestCase):
     def tearDownClass(cls):
         close_connection_pools()
 
-    @patch("knowledge_assistant.graph_sync.workspace_ontology")
+    @patch("knowledge_assistant.services.graph_sync.workspace_ontology")
     def test_review_checks_resolved_endpoints(self, ontology):
         service = DocumentGraphSyncService.__new__(DocumentGraphSyncService)
         service.settings = Settings()
@@ -88,7 +89,7 @@ class IdentityTests(unittest.TestCase):
                 entities=[org], relations=[fact] if "Review only" in prompt else [])
             operation = MemoryOperation(action="add", content=f"{name} works for {company}",
                                         category="personal_fact", source_chunk_ids=[cid])
-            with patch("knowledge_assistant.memory.structured_chat") as chat:
+            with patch("knowledge_assistant.services.memory.structured_chat") as chat:
                 chat.return_value.invoke.return_value = MemoryConsolidation(operations=[operation])
                 stats = service.sync_document(doc, name)
                 self.assertEqual(stats["relations_kept"], 1)

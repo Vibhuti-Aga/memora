@@ -3,10 +3,10 @@ from __future__ import annotations
 import logging
 from uuid import UUID
 
-from knowledge_assistant.auth import scoped_settings
+from knowledge_assistant.services.auth import scoped_settings
 from knowledge_assistant.config import Settings
 from knowledge_assistant.database import postgres_connection
-from knowledge_assistant.graph_sync import DocumentGraphSyncService
+from knowledge_assistant.services.graph_sync import DocumentGraphSyncService
 
 logger = logging.getLogger(__name__)
 

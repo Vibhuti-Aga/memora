@@ -6,7 +6,7 @@ from neo4j import GraphDatabase
 
 from knowledge_assistant.config import Settings
 from knowledge_assistant.database import postgres_connection
-from knowledge_assistant.extraction import workspace_ontology, normalize_relation_name
+from knowledge_assistant.services.extraction import workspace_ontology, normalize_relation_name
 
 
 def get_graph(settings: Settings, entity_type: str | None = None, document_id: UUID | None = None) -> dict[str, list[dict]]:

@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from knowledge_assistant import extraction
+from knowledge_assistant.services import extraction
 
 
 class RelationOntologyTests(unittest.TestCase):

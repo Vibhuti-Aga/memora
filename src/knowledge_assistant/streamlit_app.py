@@ -6,7 +6,7 @@ import streamlit as st
 from pyvis.network import Network
 
 from knowledge_assistant.config import Settings
-from knowledge_assistant.extraction import load_ontology
+from knowledge_assistant.services.extraction import load_ontology
 
 
 @st.cache_resource
@@ -551,7 +551,7 @@ if st.session_state.get("edit_name"):
                                  placeholder="e.g. Angelina", max_chars=100)
             save = st.form_submit_button("Continue", type="primary")
         if save:
-            from knowledge_assistant.identity import valid_name
+            from knowledge_assistant.services.identity import valid_name
             if not valid_name(" ".join(name.split())):
                 st.error("Enter a name using letters, spaces, apostrophes or hyphens.")
             else:

@@ -6,14 +6,15 @@ from uuid import uuid4
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from knowledge_assistant import reminders, calendar_sync
+from knowledge_assistant.services import reminders, calendar as calendar_sync
+from knowledge_assistant.routes import reminders as reminder_routes, calendar as calendar_routes
 
 
 class ReminderTests(TestCase):
     def test_requires_account(self):
         app = FastAPI()
-        app.include_router(reminders.router)
-        app.include_router(calendar_sync.router)
+        app.include_router(reminder_routes.router)
+        app.include_router(calendar_routes.router)
         app.state.settings = Mock()
         client = TestClient(app)
         for endpoint in ("/reminders", "/calendar"):

@@ -2,11 +2,11 @@ import unittest
 from unittest.mock import patch
 
 from knowledge_assistant.config import Settings
-from knowledge_assistant.generation import ChatService
+from knowledge_assistant.services.generation import ChatService
 
 
 class GenerationKeyTests(unittest.TestCase):
-    @patch("knowledge_assistant.generation.structured_chat")
+    @patch("knowledge_assistant.services.generation.structured_chat")
     def test_generation_override_does_not_change_shared_settings(self, factory):
         service = ChatService.__new__(ChatService)
         for key, expected in [("secondary", "secondary"), ("", "primary")]:

@@ -26,7 +26,7 @@ def check_neo4j(settings: Settings) -> dict[str, str]:
 def check_llm_runtime(settings: Settings) -> dict[str, str]:
     if settings.llm_provider == "groq":
         from openai import OpenAI
-        from knowledge_assistant.llm import GROQ_BASE_URL, groq_key
+        from knowledge_assistant.integrations.llm import GROQ_BASE_URL, groq_key
 
         with OpenAI(base_url=GROQ_BASE_URL, api_key=groq_key(settings),
                     timeout=settings.health_timeout_seconds, max_retries=0) as client:

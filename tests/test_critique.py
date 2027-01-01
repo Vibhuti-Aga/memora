@@ -3,8 +3,8 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 from knowledge_assistant.config import Settings
-from knowledge_assistant.critique import CritiqueService, ContextCritique
-from knowledge_assistant.retrieval import RetrievalFilters, RetrievalResponse, RetrievedChunk
+from knowledge_assistant.services.critique import CritiqueService, ContextCritique
+from knowledge_assistant.schemas.retrieval import RetrievalFilters, RetrievalResponse, RetrievedChunk
 
 
 class CritiqueUnitTests(unittest.TestCase):

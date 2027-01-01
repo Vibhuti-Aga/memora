@@ -4,9 +4,9 @@ from uuid import uuid4
 
 from knowledge_assistant.config import Settings
 from knowledge_assistant.database import close_connection_pools, postgres_connection
-from knowledge_assistant.extraction import ExtractionResult
-from knowledge_assistant.graph_sync import DocumentGraphSyncService
-from knowledge_assistant.ingestion import PreparedChunk, persist_document
+from knowledge_assistant.services.extraction import ExtractionResult
+from knowledge_assistant.services.graph_sync import DocumentGraphSyncService
+from knowledge_assistant.services.ingestion import PreparedChunk, persist_document
 from pgvector.psycopg import register_vector
 
 
@@ -82,7 +82,7 @@ class GraphSyncIntegrationTests(unittest.TestCase):
         self.assertFalse(duplicate)
         service = DocumentGraphSyncService(settings)
         from unittest.mock import patch
-        mock = patch("knowledge_assistant.graph_sync.MemoryService.consolidate", return_value={"added": 0})
+        mock = patch("knowledge_assistant.services.graph_sync.MemoryService.consolidate", return_value={"added": 0})
         consolidate = mock.start()
         self.addCleanup(mock.stop)
         service.verifier = unittest.mock.Mock(invoke=lambda prompt: {})

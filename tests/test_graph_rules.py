@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock
-from knowledge_assistant.extraction import EntityFact, ExtractionResult, RelationFact, requires_review, shares_proposed_change, load_ontology
-from knowledge_assistant.graph_sync import DocumentGraphSyncService
+from knowledge_assistant.services.extraction import EntityFact, ExtractionResult, RelationFact, requires_review, shares_proposed_change, load_ontology
+from knowledge_assistant.services.graph_sync import DocumentGraphSyncService
 
 
 class GraphRuleTests(unittest.TestCase):

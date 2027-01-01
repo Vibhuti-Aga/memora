@@ -6,7 +6,7 @@ from psycopg.types.json import Jsonb
 
 from knowledge_assistant.config import Settings
 from knowledge_assistant.database import postgres_connection
-from knowledge_assistant.extraction import workspace_ontology, normalize_relation_name
+from knowledge_assistant.services.extraction import workspace_ontology, normalize_relation_name
 
 
 def pending_relation_reviews(settings: Settings) -> list[dict]:
