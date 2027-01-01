@@ -54,7 +54,13 @@ async function proxy(req, { params }) {
     ? NextResponse.json({ ok: true })
     : new NextResponse(upstream.body, {
         status: upstream.status,
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": upstream.headers.get("content-type") || "application/json",
+          ...(upstream.headers.has("content-disposition")
+            ? { "Content-Disposition": upstream.headers.get("content-disposition") }
+            : {}),
+          "X-Content-Type-Options": "nosniff",
+        },
       });
   response.headers.set("Cache-Control", "private, no-store");
   if (login)

@@ -1,0 +1,19 @@
+[Unit]
+Description=Memora public HTTPS on the current EC2 address
+After=network-online.target memora@api.service memora@web.service memora-stop.timer
+Wants=network-online.target memora@api.service memora@web.service memora-duckdns.service
+Requires=memora-stop.timer
+StartLimitIntervalSec=600
+StartLimitBurst=3
+
+[Service]
+ExecStart=/usr/local/sbin/memora-https
+ExecStartPost=/usr/local/sbin/memora-url
+Restart=on-failure
+RestartSec=60
+TimeoutStartSec=180
+PrivateTmp=yes
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

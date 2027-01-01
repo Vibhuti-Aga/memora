@@ -81,10 +81,50 @@ keeps its thread id in the URL and restores the visible transcript after a refre
 **New conversation** starts a fresh thread. Previous turns help
 resolve follow-up references; current retrieved sources remain the evidence for answers.
 
-Document ingestion stores the document and queues graph extraction in PostgreSQL.
-The API's background worker processes queued graph jobs and retries transient failures,
-so uploads return without waiting for model extraction. Use **Refresh document status**
-to see whether graph sync has completed or failed, and **Re-sync** to retry a document.
+## Background workers
+
+Run `alembic upgrade head` before starting the API and workers. Restart any older API
+process first to avoid competing with its embedded worker. The API writes the
+document, chunks, reminder scan flag and graph job in one PostgreSQL transaction.
+Use **Refresh document status** to check progress and **Re-sync** to retry.
+
+`PYTHONPATH=src python scripts/run_local.py` launches independent PostgreSQL graph
+and reminder workers alongside the app. Add `--sqs` to replace the graph worker
+with a publisher and SQS consumer. Use only one launcher per database.
+For a standalone API, run each of these in its own terminal instead:
+
+```bash
+PYTHONPATH=src python -m knowledge_assistant.workers publish
+PYTHONPATH=src python -m knowledge_assistant.workers consume
+PYTHONPATH=src python -m knowledge_assistant.workers reminders
+```
+
+The first two require an active `memora` login and the Standard queue
+`memora-graph` in `ap-south-1`. Both need GetQueueUrl. The publisher needs
+SendMessage and the consumer needs ReceiveMessage and DeleteMessage.
+For offline use replace both with the `local` role. Reminder scans always use
+PostgreSQL and serialize per workspace.
+
+The graph job table doubles as the outbox. Messages contain only a workspace
+schema and job UUID. Publication failures roll back the publication timestamp.
+Delivery is at least once. A consumer locks the matching row before processing.
+After 30 minutes the publisher can resend unclaimed jobs or recover expired
+leases. Keep graph work under 30 minutes to avoid overlapping attempts.
+Application failures retry through PostgreSQL with backoff up to five attempts.
+Inspect failed jobs there. Messages that repeatedly fail before acknowledgment
+go to `memora-graph-dlq` after five receives. Inspect the worker logs and
+correct the cause before redriving.
+
+### SQS cost estimate
+
+One consumer long-polling for 20 seconds over 31 days allows for 133,920 idle
+receives. Add three requests per small job for send, receive and delete.
+At 10,000 jobs this estimates 163,920 requests and $0 in SQS request charges
+within the [monthly free allowance](https://aws.amazon.com/sqs/pricing/).
+This excludes retries, startup lookups, other project traffic and any applicable
+data transfer. No AWS compute or managed database is required. Check AWS Settings
+> Billing before scaling. Stop the publisher and consumer when idle to stop
+polling. The estimate does not enforce a usage cap.
 
 ## Accounts
 
@@ -121,3 +161,37 @@ Run the migrations before starting Memora. New documents of type notes, note, jo
 For optional Calendar publishing, enable Google Calendar API and create a Google OAuth web client. Register `http://127.0.0.1:8000/oauth2callback` exactly, add test users while in testing, and set CALENDAR_CLIENT_ID and CALENDAR_CLIENT_SECRET in the local .env. Generate CALENDAR_TOKEN_KEY once with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Keep this key private and stable. Use HTTPS for non-local deployments and exclude OAuth query strings from logs.
 
 In Reminders, connect Google, grant access and refresh. Select a task and confirm a time. Only the task title and scheduling details go to the primary calendar. Events are private, last 15 minutes and have a popup 10 minutes before. Date-only tasks suggest 09:00 IST. Repeating actions produce one occurrence. Changes in Google do not sync back. Updating or removing a Calendar event requires confirmation in Memora. Disconnecting clears the stored grant and leaves events intact. Tasks and their activity history are independent records retained after source note deletion.
+
+## Original documents in Amazon S3
+
+After upgrading to migration 0010, start a fresh API and workers together with
+
+```bash
+ORIGINALS_BUCKET=your-originals-bucket PYTHONPATH=src python scripts/run_local.py --web --sqs
+```
+
+For standalone services, set ORIGINALS_BUCKET in the API environment and run
+`PYTHONPATH=src python -m knowledge_assistant.workers originals` separately.
+Use the memora login in ap-south-1. The worker needs s3:PutObject under
+originals/ and the API needs s3:GetObject and s3:DeleteObject there.
+Leaving the setting empty disables staging of new uploads. Existing S3-backed
+documents still need AWS access for downloads and deletion.
+
+Originals include uploaded files and text notes. PostgreSQL keeps the bytes
+until S3 validates the SHA-256 checksum. A failed PUT leaves the bytes staged
+for retry. Check worker logs and the number of documents with non-null
+original_bytes if uploads stall. A persistent failure on the oldest file can
+delay later uploads. Search continues to use PostgreSQL chunks.
+
+Use authenticated GET /documents/{document_id}/original to download the bytes.
+Documents ingested before S3 was enabled require a byte-identical reupload.
+Reuploading restores the original without repeating graph extraction.
+Delete through the API so the S3 object is removed before the document row.
+Retry a failed delete through the same endpoint. Bucket versioning is off.
+
+At Mumbai S3 Standard rates, 1,000 files of 1 MiB each retained for a month
+with one PUT and GET each cost about $0.03 before credits and any transfer
+charges. Retained data accumulates across months. Check AWS Settings > Billing
+for remaining credits and plan expiry. This configuration sets no spending cap.
+
+Private deployment, database transfer and live checks are in [deploy/README.md](deploy/README.md).

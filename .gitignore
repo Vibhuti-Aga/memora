@@ -51,3 +51,6 @@ uploads/
 /probe-requirements.txt
 /prompts/probe_model.txt
 /web/.next/
+/deploy/.duckdns-host
+/deploy/host.json
+/deploy/ssm-investigation.md

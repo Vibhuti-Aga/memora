@@ -1,0 +1,16 @@
+#!/bin/bash
+set -euo pipefail
+if [[ -e /etc/memora-duckdns ]]; then
+    echo 'Already configured. Check the existing service before replacing its hostname.' >&2
+    exit 1
+fi
+/usr/local/sbin/memora-duckdns configure
+if systemctl start memora-duckdns && systemctl restart memora-https; then
+    echo "https://$(cat /run/memora-address)/"
+else
+    systemctl stop memora-duckdns || true
+    unlink /etc/memora-duckdns
+    systemctl restart memora-https
+    echo 'DuckDNS setup failed. Restored IP access.' >&2
+    exit 1
+fi

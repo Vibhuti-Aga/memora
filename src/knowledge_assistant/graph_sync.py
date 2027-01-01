@@ -879,9 +879,11 @@ def delete_document_from_postgres(settings: Settings, document_id: UUID | str) -
 
 
 def finish_document_deletion(settings: Settings, document_id: UUID | str) -> None:
+    from .originals import remove_original
     schema = settings.postgres_schema
     with postgres_connection(settings) as connection:
         with connection.transaction():
+            remove_original(connection, schema, document_id)
             connection.execute(f"""UPDATE "{schema}".memory_items SET is_active=false,updated_at=now()
                 WHERE is_active AND source_chunk_ids && ARRAY(
                     SELECT id FROM "{schema}".chunks WHERE document_id=%s)""", (str(document_id),))

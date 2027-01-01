@@ -1,0 +1,30 @@
+[Unit]
+Description=Memora %i
+After=network-online.target docker.service
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=8
+
+[Service]
+Type=simple
+User=memora
+WorkingDirectory=/opt/memora
+Environment=MEMORA_INSTANCE_ROLE=1
+# Set ORIGINALS_BUCKET in /opt/memora/.env before starting services.
+Environment=PYTHONPATH=/opt/memora/src
+Environment=PYTHONUNBUFFERED=1
+Environment=OMP_NUM_THREADS=1
+Environment=HF_HOME=/var/cache/memora
+CacheDirectory=memora
+ExecStart=/bin/bash /opt/memora/deploy/start.sh %i
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=60
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

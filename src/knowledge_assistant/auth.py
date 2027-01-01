@@ -1,5 +1,6 @@
 """Server-side account selection. Clients never supply a database namespace."""
 import hashlib
+import os
 import secrets
 from uuid import UUID
 
@@ -87,6 +88,8 @@ def issue(conn, schema, account_id, username, response):
 
 @router.post("/register", status_code=201)
 def register(body: Registration, request: Request, response: Response):
+    if os.environ.get("MEMORA_DISABLE_REGISTRATION") == "1":
+        raise HTTPException(403, "Registration is closed.")
     base = request.app.state.settings
     username = body.username.lower()
     throttle(request, username)

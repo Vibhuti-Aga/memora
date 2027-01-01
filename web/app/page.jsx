@@ -170,7 +170,7 @@ function Auth({ user, finish }) {
               >
                 {user.display_name ? "Cancel" : "Skip for now"}
               </button>
-            ) : (
+            ) : process.env.NEXT_PUBLIC_DISABLE_REGISTRATION === "1" ? null : (
               <p>
                 {create ? "Already have an account?" : "Don’t have an account?"}{" "}
                 <button

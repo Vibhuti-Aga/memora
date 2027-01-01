@@ -1,18 +1,18 @@
 from contextlib import asynccontextmanager
 from datetime import date, datetime
-import threading
 from typing import Any
 from uuid import UUID, uuid4
 
-from fastapi import BackgroundTasks, Body, Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel, Field
 from psycopg import Error as PsycopgError
 from starlette.concurrency import run_in_threadpool
 
 from knowledge_assistant.config import Settings
+from knowledge_assistant.originals import read_original
 from knowledge_assistant.auth import router as auth_router, get_settings
 from knowledge_assistant.voice import router as voice_router
-from knowledge_assistant.reminders import router as reminders_router, scan_notes
+from knowledge_assistant.reminders import router as reminders_router
 from knowledge_assistant.calendar_sync import router as calendar_router
 from knowledge_assistant.database import close_connection_pools, postgres_connection
 from knowledge_assistant.graph_sync import (
@@ -21,7 +21,7 @@ from knowledge_assistant.graph_sync import (
     finish_document_deletion,
     record_deletion_error,
 )
-from knowledge_assistant.graph_jobs import enqueue_graph_sync, graph_worker_loop
+from knowledge_assistant.graph_jobs import enqueue_graph_sync
 from knowledge_assistant.health import check_llm_runtime, check_neo4j, check_postgres
 from knowledge_assistant.ingestion import ingest_bytes, safe_filename
 from knowledge_assistant.generation import ChatService, ChatResult
@@ -38,21 +38,10 @@ from knowledge_assistant.temporal import pending_relation_reviews, review_relati
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.settings = Settings()
-    stop_worker = threading.Event()
-    worker = threading.Thread(
-        target=graph_worker_loop,
-        args=(app.state.settings, stop_worker),
-        name="graph-sync-worker",
-        daemon=True,
-    )
-    worker.start()
     try:
         yield
     finally:
-        stop_worker.set()
-        worker.join(timeout=30)
-        if not worker.is_alive():
-            close_connection_pools()
+        close_connection_pools()
 
 
 app = FastAPI(title="Local Knowledge Assistant", lifespan=lifespan)
@@ -166,7 +155,6 @@ def health(request: Request) -> dict[str, object]:
 
 @app.post("/documents", response_model=IngestResponse)
 async def upload_document(
-    background: BackgroundTasks,
     response: Response,
     file: UploadFile = File(...),
     doc_type: str = Form(...),
@@ -192,7 +180,7 @@ async def upload_document(
             doc_type=doc_type,
             tags=tags or [],
             document_date=document_date,
-            settings=settings,
+            narrator=narrator, settings=settings,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -201,13 +189,6 @@ async def upload_document(
     response.status_code = 200 if duplicate else 201
     graph_status = "pending"
     graph_error = None
-    if not duplicate:
-        try:
-            background.add_task(scan_notes, settings)
-            enqueue_graph_sync(settings, document_id, narrator)
-        except Exception as exc:
-            graph_status = "failed"
-            graph_error = f"Graph sync could not be queued: {type(exc).__name__}: {exc}"
     return IngestResponse(
         id=UUID(document_id),
         title=document_title,
@@ -223,7 +204,6 @@ async def upload_document(
 
 @app.post("/documents/text", response_model=IngestResponse)
 def ingest_text(
-    background: BackgroundTasks,
     body: TextIngestRequest,
     response: Response,
     settings: Settings = Depends(get_settings),
@@ -238,7 +218,7 @@ def ingest_text(
     try:
         document_id, duplicate, chunk_count = ingest_bytes(
             content, filename, title=title, doc_type=body.doc_type.strip() or "notes",
-            tags=body.tags, document_date=body.document_date, settings=settings,
+            tags=body.tags, document_date=body.document_date, narrator=body.narrator, settings=settings,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -246,13 +226,6 @@ def ingest_text(
         raise HTTPException(status_code=503, detail=f"Postgres ingestion failed: {exc}") from exc
     response.status_code = 200 if duplicate else 201
     graph_status, graph_error = "pending", None
-    if not duplicate:
-        try:
-            background.add_task(scan_notes, settings)
-            enqueue_graph_sync(settings, document_id, body.narrator)
-        except Exception as exc:
-            graph_status = "failed"
-            graph_error = f"Graph sync could not be queued: {type(exc).__name__}: {exc}"
     return IngestResponse(
         id=UUID(document_id), title=title, doc_type=body.doc_type.strip() or "notes",
         original_filename=filename, duplicate=duplicate, chunk_count=chunk_count,
@@ -289,6 +262,19 @@ def retry_document_sync(document_id: UUID, narrator: str | None = Body(None, emb
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Graph sync failed and can be retried: {exc}") from exc
     return GraphSyncResponse(document_id=document_id, graph_sync_status="pending")
+
+
+@app.get("/documents/{document_id}/original", response_class=Response)
+def download_original(document_id: UUID, settings: Settings = Depends(get_settings)) -> Response:
+    try:
+        content = read_original(settings, document_id)
+    except Exception as exc:
+        raise HTTPException(503, "Original file temporarily unavailable") from exc
+    if content is None:
+        raise HTTPException(404, "Original file unavailable")
+    return Response(content, media_type="application/octet-stream",
+                    headers={"Content-Disposition": f'attachment; filename="{document_id}"',
+                             "Cache-Control": "private, no-store"})
 
 
 @app.delete("/documents/{document_id}", status_code=204)

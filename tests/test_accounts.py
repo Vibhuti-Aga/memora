@@ -1,3 +1,4 @@
+import io
 import hashlib
 import secrets
 import unittest
@@ -7,6 +8,9 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from knowledge_assistant.api import app
+from knowledge_assistant.originals import upload_one, remove_original
+from knowledge_assistant.ingestion import ingest_bytes
+from knowledge_assistant.workers import consume_one, publish_one
 from knowledge_assistant.auth import scoped_settings
 from knowledge_assistant.database import postgres_connection
 from knowledge_assistant.extraction import EntityFact, ExtractionResult, RelationFact
@@ -17,7 +21,7 @@ from knowledge_assistant.retrieval import RetrievalService
 
 class AccountTests(unittest.TestCase):
     def test_api_and_storage_isolation(self):
-        with patch("knowledge_assistant.api.graph_worker_loop"), TestClient(app) as client:
+        with TestClient(app) as client:
             base = app.state.settings
             schema = base.postgres_schema
             users, documents = [], []
@@ -58,6 +62,23 @@ class AccountTests(unittest.TestCase):
                         content_hash=hashlib.sha256(text.encode()).hexdigest(),
                         chunks=[PreparedChunk(0, text, None, None, 4, [0.1]*settings.embedding_dimension)])
                     self.assertFalse(duplicate)
+                    queue = unittest.mock.Mock()
+                    queue.send_message.side_effect = TimeoutError
+                    with self.assertRaises(TimeoutError):
+                        publish_one(settings, queue, "test")
+                    queue.send_message.side_effect = None
+                    self.assertTrue(publish_one(settings, queue, "test"))
+                    self.assertFalse(publish_one(settings, queue, "test"))
+                    message = queue.send_message.call_args.kwargs["MessageBody"]
+                    self.assertNotIn(text, message)
+                    queue.receive_message.return_value = {"Messages": [
+                        {"Body": message, "ReceiptHandle": "receipt"}]}
+                    with patch("knowledge_assistant.graph_jobs.DocumentGraphSyncService") as sync:
+                        consume_one(base, queue, "test")
+                        consume_one(base, queue, "test")
+                        sync.return_value.sync_document.assert_called_once()
+                        self.assertEqual(str(sync.return_value.sync_document.call_args.args[0]), doc)
+                    self.assertEqual(queue.delete_message.call_count, 2)
                     worker = workers[settings.owner]
                     headers = a if settings is first else b
                     self.assertEqual(worker.username, client.get("/auth/me", headers=headers).json()["username"])
@@ -85,6 +106,7 @@ class AccountTests(unittest.TestCase):
                         self.assertEqual(client.delete(f"/memory/{mid}", headers=b).status_code, 404)
                         self.assertEqual(client.get("/memory", headers=b).json(), [])
                         self.assertEqual(len(client.get("/memory", headers=a).json()), 1)
+                        self.check_original(client, settings, doc, text.encode(), a, b)
                         self.assertEqual(client.delete(f"/documents/{doc}", headers=b).status_code, 404)
                         self.assertEqual(client.post(f"/documents/{doc}/retry-sync", headers=b).status_code, 404)
                         self.assertEqual(client.get("/graph", headers=b).json()["nodes"], [])
@@ -138,3 +160,29 @@ class AccountTests(unittest.TestCase):
                         conn.execute(f'DROP SCHEMA IF EXISTS "{settings.checkpoint_schema}" CASCADE')
                         conn.execute(f'DROP SCHEMA "{settings.postgres_schema}" CASCADE')
                         conn.execute(f'DELETE FROM "{schema}".accounts WHERE id=%s', (uid,))
+
+    @patch("knowledge_assistant.originals.storage")
+    def check_original(self, client, settings, doc, data, owner, other, storage):
+        enabled = settings.model_copy(update={"originals_bucket": "test-originals"})
+        path = f"/documents/{doc}/original"
+        self.assertEqual(client.get(path, headers=owner).status_code, 404)
+        result = ingest_bytes(data, "test.txt", title="test", doc_type="test", tags=[],
+                              document_date=None, settings=enabled)
+        self.assertEqual(result, (doc, True, 0))
+        s3 = storage.return_value
+        s3.put_object.side_effect = TimeoutError
+        with self.assertRaises(TimeoutError):
+            upload_one(enabled)
+        self.assertEqual(client.get(path, headers=owner).content, data)
+        s3.put_object.side_effect = None
+        self.assertTrue(upload_one(enabled))
+        self.assertFalse(upload_one(enabled))
+        self.assertEqual(s3.put_object.call_args.kwargs["Body"], data)
+        self.assertEqual(client.get(path, headers=other).status_code, 404)
+        s3.get_object.assert_not_called()
+        s3.get_object.return_value = {"Body": io.BytesIO(data)}
+        self.assertEqual(client.get(path, headers=owner).content, data)
+        with postgres_connection(enabled) as conn:
+            remove_original(conn, enabled.postgres_schema, doc)
+        s3.delete_object.assert_called_once_with(Bucket="test-originals",
+            Key=f"originals/{enabled.postgres_schema}/{doc}")

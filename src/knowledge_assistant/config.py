@@ -8,6 +8,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 class Settings(BaseSettings):
+    originals_bucket: str = Field(default="", alias="ORIGINALS_BUCKET")
     calendar_client_id: str = Field(default="", alias="CALENDAR_CLIENT_ID")
     calendar_client_secret: SecretStr = Field(default=SecretStr(""), alias="CALENDAR_CLIENT_SECRET")
     calendar_token_key: SecretStr = Field(default=SecretStr(""), alias="CALENDAR_TOKEN_KEY")

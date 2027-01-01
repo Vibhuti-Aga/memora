@@ -1,0 +1,15 @@
+[Unit]
+Description=Point the registered DuckDNS name at this boot's EC2 address
+After=network-online.target
+Wants=network-online.target
+Before=memora-https.service
+ConditionPathExists=/etc/memora-duckdns
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=/usr/bin/rm -f /run/memora-duckdns
+ExecStart=/usr/local/sbin/memora-duckdns update
+ExecStop=/usr/local/sbin/memora-duckdns clear
+TimeoutStartSec=180
+TimeoutStopSec=30

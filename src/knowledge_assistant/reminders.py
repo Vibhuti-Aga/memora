@@ -6,7 +6,7 @@ from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel
@@ -138,13 +138,12 @@ def overview(settings: Settings = Depends(get_settings)):
 
 
 @router.post("/scan/{document_id}")
-def retry(document_id: UUID, background: BackgroundTasks, settings: Settings = Depends(get_settings)):
+def retry(document_id: UUID, settings: Settings = Depends(get_settings)):
     with postgres_connection(settings) as conn:
         if not conn.execute(f'''UPDATE "{settings.postgres_schema}".documents
                 SET reminder_scan='queued' WHERE id=%s AND reminder_scan IS DISTINCT FROM 'done' ''',
                 (document_id,)).rowcount:
             raise HTTPException(409, "Note missing or already processed")
-    background.add_task(scan_notes, settings)
     return {"queued": True}
 
 

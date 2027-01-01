@@ -1,0 +1,5 @@
+{
+  "instance": "i-REPLACE_ME",
+  "host_key": "ssh-ed25519 REPLACE_WITH_VERIFIED_PUBLIC_KEY",
+  "owner": "YOUR_12_DIGIT_PROJECT_ID"
+}

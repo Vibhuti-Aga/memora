@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import threading
 from uuid import UUID
 
 from knowledge_assistant.auth import scoped_settings
@@ -34,7 +33,7 @@ def enqueue_graph_sync(settings: Settings, document_id: UUID | str, narrator: st
                     VALUES (%s,%s)
                     ON CONFLICT (document_id) DO UPDATE SET
                         narrator=COALESCE(EXCLUDED.narrator,graph_sync_jobs.narrator),
-                        status='pending',attempts=0,available_at=now(),locked_at=NULL,
+                        published_at=NULL,status='pending',attempts=0,available_at=now(),locked_at=NULL,
                         last_error=NULL,updated_at=now()
                     WHERE graph_sync_jobs.status <> 'running'
                     RETURNING id''',
@@ -55,7 +54,7 @@ def _workspace_settings(base: Settings) -> list[Settings]:
     return list(workspaces.values())
 
 
-def _claim_job(settings: Settings) -> dict | None:
+def _claim_job(settings: Settings, job_id: UUID | None = None) -> dict | None:
     schema = settings.postgres_schema
     with postgres_connection(settings) as connection:
         with connection.transaction():
@@ -77,17 +76,17 @@ def _claim_job(settings: Settings) -> dict | None:
             row = connection.execute(
                 f'''WITH candidate AS (
                       SELECT id FROM "{schema}".graph_sync_jobs
-                      WHERE (status='pending' AND available_at <= now() AND attempts < max_attempts)
+                      WHERE id=COALESCE(%s::uuid,id) AND ((status='pending' AND available_at <= now() AND attempts < max_attempts)
                          OR (status='running' AND locked_at < now()-interval '30 minutes'
-                             AND attempts < max_attempts)
+                             AND attempts < max_attempts))
                       ORDER BY created_at
-                      FOR UPDATE SKIP LOCKED
+                      FOR UPDATE {"SKIP LOCKED" if job_id is None else ""}
                       LIMIT 1
                     )
                     UPDATE "{schema}".graph_sync_jobs AS job
                     SET status='running',attempts=job.attempts+1,locked_at=now(),updated_at=now()
                     FROM candidate WHERE job.id=candidate.id
-                    RETURNING job.id,job.document_id,job.narrator,job.attempts,job.max_attempts'''
+                    RETURNING job.id,job.document_id,job.narrator,job.attempts,job.max_attempts''', (job_id,)
             ).fetchone()
     if row is None:
         return None
@@ -112,7 +111,7 @@ def _finish_job(settings: Settings, job: dict, error: Exception | None = None) -
             message = f"{type(error).__name__}: {error}"[:4000]
             connection.execute(
                 f'''UPDATE "{schema}".graph_sync_jobs
-                    SET status=%s,available_at=now()+(%s * interval '1 second'),locked_at=NULL,
+                    SET published_at=NULL,status=%s,available_at=now()+(%s * interval '1 second'),locked_at=NULL,
                         last_error=%s,updated_at=now()
                     WHERE id=%s''',
                 (status, delay_seconds if retry else 0, message, job["id"]),
@@ -125,8 +124,8 @@ def _finish_job(settings: Settings, job: dict, error: Exception | None = None) -
             )
 
 
-def process_one_job(settings: Settings) -> bool:
-    job = _claim_job(settings)
+def process_one_job(settings: Settings, job_id: UUID | None = None) -> bool:
+    job = _claim_job(settings, job_id)
     if job is None:
         return False
     try:
@@ -137,17 +136,3 @@ def process_one_job(settings: Settings) -> bool:
     else:
         _finish_job(settings, job)
     return True
-
-
-def graph_worker_loop(base: Settings, stop: threading.Event, poll_seconds: float = 1.0) -> None:
-    while not stop.is_set():
-        did_work = False
-        try:
-            for settings in _workspace_settings(base):
-                if process_one_job(settings):
-                    did_work = True
-                    break
-        except Exception:
-            logger.exception("Graph sync worker poll failed")
-        if not did_work:
-            stop.wait(poll_seconds)

@@ -22,6 +22,7 @@ from transformers import AutoTokenizer
 
 from knowledge_assistant.config import PROJECT_ROOT, Settings
 from knowledge_assistant.database import postgres_connection
+from knowledge_assistant.originals import stage_original
 
 
 ALLOWED_EXTENSIONS = {".md", ".txt", ".pdf"}
@@ -195,6 +196,8 @@ def persist_document(
     tags: list[str],
     document_date: date | None,
     chunks: list[PreparedChunk],
+    narrator: str | None = None,
+    original: bytes | None = None,
 ) -> tuple[str, bool]:
     schema = settings.postgres_schema
     metadata = {"tags": tags, "document_date": document_date.isoformat() if document_date else None}
@@ -206,6 +209,7 @@ def persist_document(
                 (content_hash,),
             ).fetchone()
             if existing is not None:
+                stage_original(connection, settings, existing[0], original)
                 return str(existing[0]), True
             inserted = connection.execute(
                 f"""INSERT INTO \"{schema}\".documents
@@ -222,8 +226,10 @@ def persist_document(
                 ).fetchone()
                 if existing is None:
                     raise RuntimeError("Duplicate content conflict occurred without a matching document row")
+                stage_original(connection, settings, existing[0], original)
                 return str(existing[0]), True
             document_id = inserted[0]
+            stage_original(connection, settings, document_id, original)
             if doc_type.strip().casefold() in {"notes", "note", "journal", "diary"}:
                 connection.execute(f'UPDATE "{schema}".documents SET reminder_scan=%s WHERE id=%s',
                                    ("queued", document_id))
@@ -237,6 +243,10 @@ def persist_document(
                         for chunk in chunks
                     ],
                 )
+            connection.execute(
+                f'INSERT INTO "{schema}".graph_sync_jobs(document_id,narrator) VALUES (%s,%s)',
+                (document_id, narrator),
+            )
             return str(document_id), False
 
 
@@ -259,12 +269,16 @@ def ingest_bytes(
     tags: list[str],
     document_date: date | None,
     settings: Settings,
+    narrator: str | None = None,
 ) -> tuple[str, bool, int]:
     if len(content) > settings.max_upload_bytes:
         raise ValueError(f"File exceeds MAX_UPLOAD_BYTES ({settings.max_upload_bytes})")
     content_hash = hashlib.sha256(content).hexdigest()
     existing_id = find_document_by_hash(settings, content_hash)
     if existing_id is not None:
+        if settings.originals_bucket:
+            with postgres_connection(settings) as conn:
+                stage_original(conn, settings, existing_id, content)
         return existing_id, True, 0
     normalized_filename = safe_filename(filename)
     source_documents = parse_uploaded_file(content, normalized_filename)
@@ -282,5 +296,7 @@ def ingest_bytes(
         tags=tags,
         document_date=document_date,
         chunks=prepared_chunks,
+        original=content,
+        narrator=narrator,
     )
     return document_id, duplicate, 0 if duplicate else len(prepared_chunks)

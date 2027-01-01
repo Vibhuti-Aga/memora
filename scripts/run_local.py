@@ -17,6 +17,7 @@ from knowledge_assistant.config import Settings
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--web", action="store_true", help="Launch Next.js instead of Streamlit")
+    parser.add_argument("--sqs", action="store_true", help="Use the memora SQS queues")
     args = parser.parse_args()
     settings = Settings()
     root = Path(__file__).resolve().parents[1]
@@ -34,6 +35,7 @@ def main() -> int:
                 f"Frontend port {port} is already in use."
             )
     api_process = None
+    workers = []
     owns_api = False
     try:
         try:
@@ -55,6 +57,13 @@ def main() -> int:
                     time.sleep(0.5)
             else:
                 raise TimeoutError(f"FastAPI did not become ready at {api_base}")
+        roles = ["publish", "consume"] if args.sqs else ["local"]
+        if settings.originals_bucket:
+            roles.append("originals")
+        for role in [*roles, "reminders"]:
+            workers.append(subprocess.Popen(
+                [sys.executable, "-m", "knowledge_assistant.workers", role], cwd=root, env=env
+            ))
         print(f"FastAPI: {api_base}")
         if args.web:
             print(f"Memora: http://{host}:{port}")
@@ -72,6 +81,10 @@ def main() -> int:
     except KeyboardInterrupt:
         return 130
     finally:
+        for worker in workers:
+            worker.terminate()
+        for worker in workers:
+            worker.wait()
         if owns_api and api_process is not None and api_process.poll() is None:
             api_process.terminate()
             try:

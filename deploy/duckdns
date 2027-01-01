@@ -1,0 +1,46 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+config=/etc/memora-duckdns
+case ${1:-} in
+  configure)
+    read -r label
+    read -r secret
+    ;;
+  update|clear)
+    [[ -s $config ]] || exit 0
+    { read -r label; read -r secret; } < "$config"
+    ;;
+  *) exit 2 ;;
+esac
+[[ $label =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]
+[[ $secret =~ ^[a-zA-Z0-9-]{20,100}$ ]]
+host="$label.duckdns.org"
+if [[ $1 == clear ]]; then
+    query=clear=true
+else
+    metadata=http://169.254.169.254/latest
+    token=$(curl --noproxy '*' -fsS --max-time 5 -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' "$metadata/api/token")
+    ip=$(curl --noproxy '*' -fsS --max-time 5 -H "X-aws-ec2-metadata-token: $token" "$metadata/meta-data/public-ipv4")
+    [[ $ip =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]
+    query="ip=$ip"
+fi
+# Keep the API token out of process arguments and journal output.
+reply=$(printf 'url = "https://www.duckdns.org/update?domains=%s&token=%s&%s"\n' "$label" "$secret" "$query" |
+    curl -q --config - -fs --max-time 12 --retry 1) || { echo 'DuckDNS request failed' >&2; exit 1; }
+[[ $reply == OK ]] || { echo 'DuckDNS rejected the hostname or token' >&2; exit 1; }
+if [[ $1 == configure ]]; then
+    tmp=$(mktemp /etc/memora-duckdns.XXXXXX)
+    printf '%s\n%s\n' "$label" "$secret" > "$tmp"
+    mv "$tmp" "$config"
+elif [[ $1 == update ]]; then
+    for attempt in {1..24}; do
+        if [[ $(getent ahostsv4 "$host" | awk '{print $1}' | sort -u) == "$ip" ]]; then
+            echo "$host" > /run/memora-duckdns
+            exit 0
+        fi
+        sleep 5
+    done
+    echo 'DuckDNS propagation pending' >&2
+    exit 1
+fi

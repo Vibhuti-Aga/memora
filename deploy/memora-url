@@ -1,0 +1,15 @@
+#!/bin/bash
+set -eu
+for attempt in {1..60}; do
+    if [[ -s /run/memora-address ]]; then
+        ip=$(cat /run/memora-address)
+        url="https://$ip"
+        opts=(--noproxy '*' --connect-to "$ip:443:127.0.0.1:443" --max-time 4 -s -o /dev/null -w '%{http_code}')
+        if [[ $(curl "${opts[@]}" "$url/") == 200 && $(curl "${opts[@]}" -H 'X-Memora: web' "$url/api/documents") == 401 ]]; then
+            echo "MEMORA_URL $url/" | tee /dev/console
+            exit 0
+        fi
+    fi
+    sleep 2
+done
+exit 1
